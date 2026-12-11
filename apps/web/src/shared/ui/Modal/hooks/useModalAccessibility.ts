@@ -98,7 +98,10 @@ export function useModalAccessibility({
 			const focusIsOutsideDialog =
 				activeElement instanceof Node && !content.contains(activeElement);
 
-			if (event.shiftKey && (activeElement === firstElement || focusIsOutsideDialog)) {
+			if (
+				event.shiftKey &&
+				(activeElement === content || activeElement === firstElement || focusIsOutsideDialog)
+			) {
 				event.preventDefault();
 				lastElement.focus();
 			} else if (!event.shiftKey && (activeElement === lastElement || focusIsOutsideDialog)) {

@@ -1,9 +1,12 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const baseURL = 'http://127.0.0.1:3100';
+const preview = process.env.LANDING_PREVIEW === '1';
+const previewSpecs = '**/landing-preview.spec.ts';
 
 export default defineConfig({
 	testDir: './e2e',
+	...(preview ? { testMatch: previewSpecs } : { testIgnore: previewSpecs }),
 	forbidOnly: Boolean(process.env.CI),
 	use: { baseURL, trace: 'retain-on-failure' },
 	projects: [
@@ -18,7 +21,7 @@ export default defineConfig({
 		},
 	],
 	webServer: {
-		command: 'pnpm start',
+		command: preview ? 'pnpm dev' : 'pnpm start',
 		url: baseURL,
 		reuseExistingServer: false,
 	},
