@@ -1,4 +1,5 @@
 import {
+	type MouseEvent,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -23,8 +24,9 @@ import {
 
 export type LandingCopy = typeof en.home;
 
-type Dialog =
-	{ kind: 'play' } | ({ kind: 'auth' } & AuthRequest) | { kind: 'reset'; saveVersion: string };
+type Dialog = (
+	{ kind: 'play' } | ({ kind: 'auth' } & AuthRequest) | { kind: 'reset'; saveVersion: string }
+) & { opener: HTMLButtonElement };
 
 const primaryLabels = {
 	'guest': 'play',
@@ -122,11 +124,6 @@ export function LandingView({
 
 	const checking = state.kind === 'checking-viewer' || state.kind === 'checking-save';
 	const failed = state.kind === 'viewer-error' || state.kind === 'save-error';
-	const hasPreviewAccount =
-		state.kind === 'empty' ||
-		state.kind === 'saved' ||
-		state.kind === 'checking-save' ||
-		state.kind === 'save-error';
 	const status = {
 		'checking-viewer': copy.checkingViewer,
 		'checking-save': copy.checkingSave,
@@ -140,13 +137,20 @@ export function LandingView({
 
 	function setDialogOpen(open: boolean) {
 		if (!open) {
+			if (dialog && !dialog.opener.isConnected && nextFocus.current === null) {
+				nextFocus.current = 'play';
+			}
 			setDialog(null);
 			setGuestNotice(false);
 		}
 	}
 
-	function requestAuth(mode: AuthRequest['mode'], intent: AuthRequest['intent']) {
-		if (live) setDialog({ kind: 'auth', mode, intent });
+	function requestAuth(
+		mode: AuthRequest['mode'],
+		intent: AuthRequest['intent'],
+		opener: HTMLButtonElement
+	) {
+		if (live) setDialog({ kind: 'auth', mode, intent, opener });
 		onAuthRequest?.({ mode, intent });
 	}
 
@@ -187,10 +191,10 @@ export function LandingView({
 		}
 	}
 
-	function activatePrimary() {
+	function activatePrimary(event: MouseEvent<HTMLButtonElement>) {
 		switch (state.kind) {
 			case 'guest':
-				setDialog({ kind: 'play' });
+				setDialog({ kind: 'play', opener: event.currentTarget });
 				break;
 			case 'account':
 				setGameNotice(true);
@@ -235,16 +239,16 @@ export function LandingView({
 								ref={signInRef}
 								text={copy.signIn}
 								aria-haspopup={live ? 'dialog' : undefined}
-								onClick={() => {
-									requestAuth('signIn', 'home');
+								onClick={(event) => {
+									requestAuth('signIn', 'home', event.currentTarget);
 								}}
 							/>
 							<Button
 								text={copy.register}
 								className={styles.registration}
 								aria-haspopup={live ? 'dialog' : undefined}
-								onClick={() => {
-									requestAuth('register', 'home');
+								onClick={(event) => {
+									requestAuth('register', 'home', event.currentTarget);
 								}}
 							/>
 						</div>
@@ -266,12 +270,6 @@ export function LandingView({
 							{logoutError && <p role='alert'>{copy.auth.logoutFailed}</p>}
 						</details>
 					)}
-					{hasPreviewAccount && (
-						<details className={styles.account}>
-							<summary>{copy.account}</summary>
-							<p>{copy.accountUnavailable}</p>
-						</details>
-					)}
 				</nav>
 			</header>
 
@@ -291,8 +289,8 @@ export function LandingView({
 						<Button
 							text={copy.playAsGuest}
 							aria-haspopup='dialog'
-							onClick={() => {
-								setDialog({ kind: 'play' });
+							onClick={(event) => {
+								setDialog({ kind: 'play', opener: event.currentTarget });
 							}}
 						/>
 					)}
@@ -300,8 +298,12 @@ export function LandingView({
 						<Button
 							text={copy.newGame}
 							aria-haspopup='dialog'
-							onClick={() => {
-								setDialog({ kind: 'reset', saveVersion: state.saveVersion });
+							onClick={(event) => {
+								setDialog({
+									kind: 'reset',
+									saveVersion: state.saveVersion,
+									opener: event.currentTarget,
+								});
 							}}
 						/>
 					)}
@@ -319,6 +321,7 @@ export function LandingView({
 					aria-labelledby={dialogTitleId}
 					aria-describedby={dialog.kind === 'auth' ? undefined : dialogDescriptionId}
 					setIsModalOpened={setDialogOpen}
+					returnFocusTo={dialog.opener}
 					preventClose={authPending}
 					instantClose={dialog.kind === 'auth'}
 					classNameContent={styles.modalContent}
@@ -380,13 +383,13 @@ export function LandingView({
 											<Button
 												text={copy.signIn}
 												onClick={() => {
-													requestAuth('signIn', 'play');
+													requestAuth('signIn', 'play', dialog.opener);
 												}}
 											/>
 											<Button
 												text={copy.register}
 												onClick={() => {
-													requestAuth('register', 'play');
+													requestAuth('register', 'play', dialog.opener);
 												}}
 											/>
 										</>

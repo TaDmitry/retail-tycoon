@@ -4,10 +4,7 @@ test('opens the empty save preview and reports that the game is unavailable', as
 	await page.goto('/en?landing=empty');
 	await expect(page.getByText('Development preview')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Continue game' })).toHaveCount(0);
-	await page.getByText('Account', { exact: true }).press('Enter');
-	await expect(
-		page.getByText('Account management will be available', { exact: false })
-	).toBeVisible();
+	await expect(page.getByText('Account', { exact: true })).toHaveCount(0);
 
 	await page.getByRole('button', { name: 'Play' }).click();
 	await expect(page.getByRole('status')).toContainText('The game is still in development');

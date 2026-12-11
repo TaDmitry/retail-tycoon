@@ -29,7 +29,6 @@ export default {
 			signingOut: 'Выходим…',
 			logoutFailed: 'Не удалось выйти. Повторите попытку.',
 		},
-		accountUnavailable: 'Управление аккаунтом появится после подключения входа.',
 		play: 'Играть',
 		continue: 'Продолжить игру',
 		newGame: 'Начать новую игру',

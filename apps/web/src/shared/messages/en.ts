@@ -26,7 +26,6 @@ export default {
 			signingOut: 'Signing out…',
 			logoutFailed: 'We couldn’t sign you out. Try again.',
 		},
-		accountUnavailable: 'Account management will be available when sign-in is connected.',
 		play: 'Play',
 		continue: 'Continue game',
 		newGame: 'Start a new game',

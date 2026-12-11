@@ -37,6 +37,7 @@ export type CloseFn = () => void;
 export interface UseModalAccessibilityProps {
 	isOpen: boolean;
 	isActive: boolean;
+	returnFocusTo?: HTMLElement;
 	alignElement?: 'start' | 'center';
 	onRequestClose?: (fn: CloseFn) => void;
 	closeWithAnimation: CloseFn;
@@ -45,19 +46,14 @@ export interface UseModalAccessibilityProps {
 export function useModalAccessibility({
 	isOpen,
 	isActive,
+	returnFocusTo,
 	alignElement = 'center',
 	onRequestClose,
 	closeWithAnimation,
 }: UseModalAccessibilityProps) {
 	const contentRef = useRef<HTMLDivElement | null>(null);
-	const openerRef = useRef<HTMLElement | null>(null);
-
 	useLayoutEffect(() => {
-		const { activeElement } = document;
-
-		if (activeElement instanceof HTMLElement) {
-			openerRef.current = activeElement;
-		}
+		const opener = returnFocusTo ?? document.activeElement;
 
 		const previousOverflow = document.body.style.overflow;
 
@@ -73,12 +69,9 @@ export function useModalAccessibility({
 		return () => {
 			for (const sibling of siblings) sibling.removeAttribute('inert');
 			document.body.style.overflow = previousOverflow;
-
-			if (openerRef.current?.isConnected) {
-				openerRef.current.focus();
-			}
+			if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
 		};
-	}, []);
+	}, [returnFocusTo]);
 
 	useEffect(() => {
 		if (onRequestClose) {

@@ -19,6 +19,7 @@ interface ModalBaseProps {
 	withBackground?: boolean;
 	preventClose?: boolean;
 	instantClose?: boolean;
+	returnFocusTo?: HTMLElement;
 	text?: string;
 	onRequestClose?: (fn: () => void) => void;
 }
@@ -64,6 +65,7 @@ export function Modal({
 	withBackground = false,
 	preventClose = false,
 	instantClose = false,
+	returnFocusTo,
 	onRequestClose,
 	'aria-label': ariaLabel,
 	'aria-labelledby': ariaLabelledBy,
@@ -100,6 +102,7 @@ export function Modal({
 	const { contentRef, handlers } = useModalAccessibility({
 		isOpen: state.isOpen,
 		isActive: state.isOpen || state.isClosing,
+		returnFocusTo,
 		onRequestClose,
 		closeWithAnimation,
 	});

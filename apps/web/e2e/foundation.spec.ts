@@ -29,7 +29,7 @@ test('switches language and opens the play dialog with the keyboard', async ({ p
 	await expect(page.getByRole('link', { name: 'Русский' })).toHaveAttribute('aria-current', 'page');
 	await expect(page.getByRole('main')).toContainText('Управляйте ларьком');
 
-	const trigger = page.getByRole('button', { name: 'Играть' });
+	const trigger = page.getByRole('button', { name: 'Играть', exact: true });
 	await trigger.press('Enter');
 	const dialog = page.getByRole('dialog', { name: 'Как хотите играть?' });
 	await expect(dialog).toBeVisible();
