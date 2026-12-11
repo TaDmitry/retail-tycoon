@@ -7,6 +7,7 @@ import { createApplication } from '../src/bootstrap.js';
 import { loadConfig, loadDatabaseConfig } from '../src/platform/config/config.js';
 import { createDatabase } from '../src/platform/database/database.js';
 import { PlatformLogger } from '../src/platform/observability/platform-logger.js';
+import { testAuth } from './auth-config.js';
 
 const localUrl = 'postgresql://retail_runtime:local-fixture@127.0.0.1:55432/retail_tycoon';
 
@@ -44,7 +45,7 @@ await test('reports liveness independently and returns a sanitized readiness fai
 		{ url: localUrl.replace('55432', String(address.port)), timeoutMs: 300 },
 		logger
 	);
-	const app = await createApplication(db, logger);
+	const app = await createApplication(db, testAuth, logger);
 	context.after(() => app.close());
 	await app.listen(0, '127.0.0.1');
 	const origin = await app.getUrl();

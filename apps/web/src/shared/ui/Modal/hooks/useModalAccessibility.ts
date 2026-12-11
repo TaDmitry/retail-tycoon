@@ -1,4 +1,10 @@
-import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef } from 'react';
+import {
+	type MouseEvent as ReactMouseEvent,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+} from 'react';
 
 const FOCUSABLE_SELECTOR = [
 	'a[href]',
@@ -9,10 +15,20 @@ const FOCUSABLE_SELECTOR = [
 	'[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+function isVisible(element: HTMLElement) {
+	const candidate: Partial<Pick<Element, 'checkVisibility'>> = element;
+	return (
+		candidate.checkVisibility?.({ visibilityProperty: true }) ??
+		getComputedStyle(element).visibility === 'visible'
+	);
+}
+
 function getFocusableElements(container: HTMLElement) {
 	return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
 		(element) =>
-			element.tabIndex >= 0 && !element.closest('[hidden], [inert], [aria-hidden="true"]')
+			element.tabIndex >= 0 &&
+			!element.closest('[hidden], [inert], [aria-hidden="true"]') &&
+			isVisible(element)
 	);
 }
 
@@ -20,6 +36,7 @@ export type CloseFn = () => void;
 
 export interface UseModalAccessibilityProps {
 	isOpen: boolean;
+	isActive: boolean;
 	alignElement?: 'start' | 'center';
 	onRequestClose?: (fn: CloseFn) => void;
 	closeWithAnimation: CloseFn;
@@ -27,6 +44,7 @@ export interface UseModalAccessibilityProps {
 
 export function useModalAccessibility({
 	isOpen,
+	isActive,
 	alignElement = 'center',
 	onRequestClose,
 	closeWithAnimation,
@@ -34,7 +52,7 @@ export function useModalAccessibility({
 	const contentRef = useRef<HTMLDivElement | null>(null);
 	const openerRef = useRef<HTMLElement | null>(null);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const { activeElement } = document;
 
 		if (activeElement instanceof HTMLElement) {
@@ -45,7 +63,15 @@ export function useModalAccessibility({
 
 		document.body.style.overflow = 'hidden';
 
+		const overlay = contentRef.current?.parentElement;
+		const siblings = Array.from(overlay?.parentElement?.children ?? []).filter(
+			(element): element is HTMLElement =>
+				element instanceof HTMLElement && element !== overlay && !element.hasAttribute('inert')
+		);
+		for (const sibling of siblings) sibling.setAttribute('inert', '');
+
 		return () => {
+			for (const sibling of siblings) sibling.removeAttribute('inert');
 			document.body.style.overflow = previousOverflow;
 
 			if (openerRef.current?.isConnected) {
@@ -100,7 +126,9 @@ export function useModalAccessibility({
 
 			if (
 				event.shiftKey &&
-				(activeElement === content || activeElement === firstElement || focusIsOutsideDialog)
+				(activeElement === firstElement ||
+					!(activeElement instanceof HTMLElement) ||
+					!focusableElements.includes(activeElement))
 			) {
 				event.preventDefault();
 				lastElement.focus();
@@ -110,14 +138,14 @@ export function useModalAccessibility({
 			}
 		};
 
-		if (isOpen) {
+		if (isActive) {
 			document.addEventListener('keydown', onDocumentKeyDown);
 		}
 
 		return () => {
 			document.removeEventListener('keydown', onDocumentKeyDown);
 		};
-	}, [alignElement, closeWithAnimation, isOpen]);
+	}, [alignElement, closeWithAnimation, isActive]);
 
 	const handleOverlayClick = useCallback(
 		(event: ReactMouseEvent<HTMLDivElement>) => {

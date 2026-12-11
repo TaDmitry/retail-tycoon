@@ -34,11 +34,11 @@ jobs:
       - run: pnpm audit --prod --audit-level=low
       - run: pnpm audit --audit-level=high
       - run: pnpm --filter @retail-tycoon/web exec playwright install --with-deps chromium
-      - run: pnpm test:e2e
       - run: cp infra/.env.example infra/.env.local
       - run: pnpm infra:up
       - run: pnpm db:migrate
       - run: pnpm test:db
+      - run: pnpm test:e2e
       - if: always()
         run: |
           if test -f infra/.env.local; then

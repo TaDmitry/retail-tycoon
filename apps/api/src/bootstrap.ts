@@ -10,6 +10,7 @@ import { json } from 'express';
 import helmet from 'helmet';
 
 import { AppModule } from './app.module.js';
+import type { AuthConfig } from './modules/auth/auth-config.js';
 import type { Database } from './platform/database/database.js';
 import { TransportErrorFilter } from './platform/errors/transport-error.js';
 import { PlatformLogger } from './platform/observability/platform-logger.js';
@@ -17,10 +18,11 @@ import { contextMiddleware, requestContext } from './platform/observability/requ
 
 export async function createApplication(
 	db: Database,
+	auth: AuthConfig,
 	logger = new PlatformLogger()
 ): Promise<NestExpressApplication> {
 	const app = await NestFactory.create<NestExpressApplication>(
-		AppModule.configure(db),
+		AppModule.configure(db, auth),
 		Object.assign(new NestApplicationContextOptions(), {
 			logger,
 			bodyParser: false,

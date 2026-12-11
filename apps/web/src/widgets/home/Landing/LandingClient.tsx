@@ -23,9 +23,10 @@ export function LandingClient({
 			copy={copy}
 			languages={languages}
 			intro={intro}
-			initialState={scenario ? previews[scenario] : { kind: 'guest' }}
+			initialState={scenario ? previews[scenario] : { kind: 'checking-viewer' }}
 			reader={scenario ? previewReader(scenario) : undefined}
 			preview={scenario !== undefined}
+			live={scenario === undefined}
 		/>
 	);
 }

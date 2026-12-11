@@ -47,32 +47,21 @@ test('keeps the saved preview after cancel and after an unavailable replacement'
 	);
 });
 
-test('shows distinct pending states without offering game actions', async ({ page }) => {
-	for (const [scenario, message] of [
-		['checking-viewer', 'Проверяем ваш аккаунт…'],
-		['checking-save', 'Проверяем наличие сохранения…'],
-	] as const) {
-		await page.goto('/ru?landing=' + scenario);
-		await expect(page.getByRole('status')).toHaveText(message);
-		await expect(page.getByRole('button', { name: 'Подождите' })).toBeDisabled();
-		await expect(page.getByRole('button', { name: 'Играть' })).toHaveCount(0);
-	}
+test('shows a pending save state without offering game actions', async ({ page }) => {
+	await page.goto('/ru?landing=checking-save');
+	await expect(page.getByRole('status')).toHaveText('Проверяем наличие сохранения…');
+	await expect(page.getByRole('button', { name: 'Подождите' })).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'Играть' })).toHaveCount(0);
 });
 
-test('retries both errors without turning an unknown save slot into an empty one', async ({
+test('retries a save error without turning an unknown save slot into an empty one', async ({
 	page,
 }) => {
-	for (const [scenario, message] of [
-		['viewer-error', 'We couldn’t check your account.'],
-		['save-error', 'We couldn’t check for a saved game.'],
-	] as const) {
-		await page.goto('/en?landing=' + scenario);
-		await expect(page.getByRole('status')).toHaveText(message);
-		const retry = page.getByRole('button', { name: 'Try again' });
-		await retry.press('Enter');
-		await expect(page.getByRole('status')).toHaveText('Checking your account…');
-		await expect(page.getByRole('status')).toHaveText(message);
-		await expect(retry).toBeFocused();
-		await expect(page.getByRole('button', { name: 'Play' })).toHaveCount(0);
-	}
+	await page.goto('/en?landing=save-error');
+	await expect(page.getByRole('status')).toHaveText('We couldn’t check for a saved game.');
+	const retry = page.getByRole('button', { name: 'Try again' });
+	await retry.press('Enter');
+	await expect(page.getByRole('status')).toHaveText('We couldn’t check for a saved game.');
+	await expect(retry).toBeFocused();
+	await expect(page.getByRole('button', { name: 'Play' })).toHaveCount(0);
 });

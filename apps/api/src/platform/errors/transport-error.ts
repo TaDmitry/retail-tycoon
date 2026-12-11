@@ -8,6 +8,10 @@ export class DatabaseUnavailableError extends Error {}
 
 const errors: Record<number, readonly [string, string]> = {
 	400: ['INVALID_REQUEST', 'Invalid request'],
+	401: ['UNAUTHORIZED', 'Authentication failed'],
+	403: ['FORBIDDEN', 'Request forbidden'],
+	409: ['REGISTRATION_FAILED', 'Registration failed'],
+	429: ['RATE_LIMITED', 'Too many requests'],
 	404: ['NOT_FOUND', 'Resource not found'],
 	413: ['PAYLOAD_TOO_LARGE', 'Payload too large'],
 	415: ['UNSUPPORTED_MEDIA_TYPE', 'Unsupported media type'],
