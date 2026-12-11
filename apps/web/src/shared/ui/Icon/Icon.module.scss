@@ -1,0 +1,15 @@
+.svgIcon {
+	display: inline-block;
+	vertical-align: middle;
+	fill: currentcolor;
+	stroke: transparent;
+}
+
+.svgIcon[fill='none'] {
+	fill: none;
+}
+
+.svgIcon[stroke='currentColor'],
+.svgIcon[stroke='currentcolor'] {
+	stroke: currentcolor;
+}

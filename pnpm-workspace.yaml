@@ -2,19 +2,18 @@ packages:
   - '.'
   - 'apps/*'
 
-pmOnFail: error
+pmOnFail: download
 engineStrict: true
 nodeLinker: isolated
 hoist: false
 strictPeerDependencies: true
 packageExtensions:
-  '@nestjs/platform-express@12.3.2':
+  '@nestjs/platform-express@12.6.3':
     peerDependencies:
       rxjs: '^7.1.0'
 overrides:
   '@swc/core': '1.16.1'
   'body-parser@2.3.0': '2.4.0'
-  'multer@2.4.0': '2.5.0'
   'fast-uri@3.1.8': '3.1.9'
   'qs@6.16.0': '6.16.2'
 verifyDepsBeforeRun: error
@@ -31,15 +30,9 @@ allowBuilds:
   fsevents@2.3.3: true
   sharp: false
 minimumReleaseAgeExclude:
-  - '@next/env@16.4.5'
-  - '@next/eslint-plugin-next@16.4.5'
-  - '@next/swc-darwin-arm64@16.4.5'
-  - '@next/swc-darwin-x64@16.4.5'
-  - '@next/swc-linux-arm64-gnu@16.4.5'
-  - '@next/swc-linux-arm64-musl@16.4.5'
-  - '@next/swc-linux-x64-gnu@16.4.5'
-  - '@next/swc-linux-x64-musl@16.4.5'
-  - '@next/swc-win32-arm64-msvc@16.4.5'
-  - '@next/swc-win32-x64-msvc@16.4.5'
-  - 'next@16.4.5'
-  - 'baseline-browser-mapping@2.11.32'
+  # Exact versions selected for the dependency migration, covered by browser and unit checks.
+  - '@playwright/test@1.66.0'
+  - 'playwright@1.66.0'
+  - 'playwright-core@1.66.0'
+  - 'baseline-browser-mapping@2.11.44'
+  - 'jsdom@31.2.0'

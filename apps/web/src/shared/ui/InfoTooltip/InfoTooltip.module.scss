@@ -1,0 +1,80 @@
+.trigger {
+	cursor: help;
+
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+
+	inline-size: 32px;
+	block-size: 32px;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+
+	color: var(--color-text-muted);
+	vertical-align: middle;
+
+	background-color: transparent;
+
+	transition:
+		color 180ms ease,
+		background-color 180ms ease,
+		box-shadow 180ms ease;
+}
+
+.trigger:hover,
+.trigger[aria-expanded='true'] {
+	color: var(--color-text);
+	background-color: var(--color-surface-soft);
+}
+
+.trigger:focus-visible {
+	outline: 2px solid transparent;
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+.tooltip {
+	position: fixed;
+	z-index: 1000;
+	inset: 16px 16px auto auto;
+
+	overflow: auto;
+	display: block;
+
+	inline-size: max-content;
+	max-inline-size: min(320px, calc(100vw - 32px));
+	max-block-size: calc(100dvh - 32px);
+	margin: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-sm);
+
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--color-text-inverse);
+	overflow-wrap: anywhere;
+
+	background-color: var(--color-surface-inverse-elevated);
+	box-shadow: var(--shadow-popover);
+}
+
+.tooltip::backdrop {
+	display: none;
+}
+
+@supports (position-area: top) {
+	.tooltip {
+		inset: auto;
+		position-area: block-start span-inline-end;
+		position-try-fallbacks:
+			flip-block,
+			flip-inline,
+			flip-block flip-inline;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.trigger {
+		transition: none;
+	}
+}

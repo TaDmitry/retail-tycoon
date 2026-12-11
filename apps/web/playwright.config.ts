@@ -9,10 +9,10 @@ export default defineConfig({
 	projects: [
 		{ name: 'desktop', use: { ...devices['Desktop Chrome'] } },
 		{
-			name: 'mobile-320',
+			name: 'mobile-300',
 			use: {
 				...devices['Pixel 7'],
-				viewport: { width: 320, height: 720 },
+				viewport: { width: 300, height: 720 },
 				reducedMotion: 'reduce',
 			},
 		},

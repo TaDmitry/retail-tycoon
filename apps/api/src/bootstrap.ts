@@ -2,6 +2,7 @@ import 'reflect-metadata';
 
 import { performance } from 'node:perf_hooks';
 
+import { NestApplicationContextOptions } from '@nestjs/common/interfaces/nest-application-context-options.interface.js';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
@@ -18,11 +19,14 @@ export async function createApplication(
 	db: Database,
 	logger = new PlatformLogger()
 ): Promise<NestExpressApplication> {
-	const app = await NestFactory.create<NestExpressApplication>(AppModule.configure(db), {
-		logger,
-		bodyParser: false,
-		abortOnError: false,
-	});
+	const app = await NestFactory.create<NestExpressApplication>(
+		AppModule.configure(db),
+		Object.assign(new NestApplicationContextOptions(), {
+			logger,
+			bodyParser: false,
+			abortOnError: false,
+		})
+	);
 	app.set('trust proxy', false);
 	app.disable('x-powered-by');
 	app.use(contextMiddleware);

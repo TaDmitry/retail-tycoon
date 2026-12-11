@@ -29,11 +29,29 @@ test('switches language and opens the foundation details with the keyboard', asy
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('От ларька до торговой сети');
 	await expect(page.getByRole('link', { name: 'Русский' })).toHaveAttribute('aria-current', 'page');
 
-	const details = page.locator('details');
-	await expect(details).not.toHaveAttribute('open');
-	await page.getByText('Что входит в основу', { exact: true }).press('Enter');
-	await expect(details).toHaveAttribute('open', '');
-	await expect(page.getByText('Интерфейс доступен на русском и английском языках.')).toBeVisible();
+	const trigger = page.getByRole('button', { name: 'Что входит в основу' });
+	await trigger.press('Enter');
+	const dialog = page.getByRole('dialog', { name: 'Что входит в основу' });
+	await expect(dialog).toBeVisible();
+	await expect(dialog).toBeFocused();
+	expect(
+		await dialog.evaluate((element) => {
+			const { left, right } = element.getBoundingClientRect();
+			return left >= 0 && right <= window.innerWidth;
+		})
+	).toBe(true);
+	const close = dialog.getByRole('button', { name: 'Закрыть' });
+	await page.keyboard.press('Tab');
+	await expect(close).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(close).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(trigger).toBeFocused();
+	await trigger.click();
+	await close.click();
+	await expect(dialog).toHaveCount(0);
+	await expect(trigger).toBeFocused();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
 		await page.evaluate(() => window.innerWidth)
 	);

@@ -67,21 +67,3 @@
 		margin: 0;
 	}
 }
-
-.details {
-	margin-block-start: 0.875rem;
-
-	summary {
-		cursor: pointer;
-
-		min-block-size: 2.75rem;
-		padding-block: 0.5rem;
-
-		font-weight: 600;
-		color: var(--color-accent);
-	}
-
-	p {
-		padding-block-start: 0.5rem;
-	}
-}

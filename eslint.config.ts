@@ -4,6 +4,7 @@ import sort from 'eslint-plugin-simple-import-sort';
 import tseslint from 'typescript-eslint';
 
 import web from './apps/web/scripts/eslint/config.ts';
+import webTests from './apps/web/scripts/eslint/test-config.ts';
 
 const tsFiles = '**/*.{ts,mts,cts,tsx}';
 const jsFiles = '**/*.{js,mjs,cjs,jsx}';
@@ -19,10 +20,19 @@ export default defineConfig(
 		'**/playwright-report/**',
 		'tmp/**',
 	]),
+	{ linterOptions: { reportUnusedDisableDirectives: 'error', reportUnusedInlineConfigs: 'error' } },
 	...tseslint.configs.strictTypeChecked,
 	...tseslint.configs.stylisticTypeChecked,
 	{
 		files: [tsFiles],
+		rules: {
+			'@typescript-eslint/await-thenable': 'error',
+			'@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }],
+			'@typescript-eslint/no-misused-promises': 'error',
+			'@typescript-eslint/require-await': 'error',
+			'@typescript-eslint/return-await': ['error', 'error-handling-correctness-only'],
+			'@typescript-eslint/no-unused-vars': ['error', { ignoreRestSiblings: true }],
+		},
 		languageOptions: {
 			parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
 		},
@@ -34,6 +44,7 @@ export default defineConfig(
 		rules: {
 			'simple-import-sort/imports': 'error',
 			'simple-import-sort/exports': 'error',
+			'eqeqeq': 'error',
 			'no-unassigned-vars': 'error',
 			'no-useless-assignment': 'error',
 			'preserve-caught-error': 'error',
@@ -64,5 +75,6 @@ export default defineConfig(
 			],
 		},
 	},
-	web satisfies Linter.Config
+	web satisfies Linter.Config,
+	...webTests
 );

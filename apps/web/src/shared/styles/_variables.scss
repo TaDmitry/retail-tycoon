@@ -12,4 +12,23 @@
 	--shadow-sm: 0 2px 6px rgb(27 42 38 / 8%);
 	--focus-ring-width: 2px;
 	--focus-ring-offset: 3px;
+	--color-black: rgb(0 0 0);
+	--color-border-strong: rgb(100 121 108);
+	--color-input-background: var(--color-white);
+	--color-status-error: rgb(167 43 37);
+	--color-status-success: var(--color-accent);
+	--color-surface-control: var(--color-accent-muted);
+	--color-surface-inverse-elevated: var(--color-text);
+	--color-surface-light: var(--color-white);
+	--color-surface-soft: var(--color-background);
+	--color-text-inverse: var(--color-white);
+	--color-text-soft: var(--color-text-muted);
+	--container-padding: 1rem;
+	--motion-duration-base: 300ms;
+	--motion-duration-fast: 150ms;
+	--motion-ease-emphasized: ease-in-out;
+	--motion-ease-standard: ease;
+	--radius-sm: 0.5rem;
+	--radius-xs: 0.25rem;
+	--shadow-popover: 0 8px 24px rgb(27 42 38 / 18%);
 }

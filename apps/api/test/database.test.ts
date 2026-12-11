@@ -9,7 +9,7 @@ import { createDatabase } from '../src/platform/database/database.js';
 import { migrateDatabase } from '../src/platform/database/migrations.js';
 import { PlatformLogger } from '../src/platform/observability/platform-logger.js';
 
-void test('applies migrations idempotently, limits runtime privileges and reports database readiness', async (context) => {
+await test('applies migrations idempotently, limits runtime privileges and reports database readiness', async (context) => {
 	const logger = new PlatformLogger();
 	const migration = createDatabase(loadDatabaseConfig(process.env, 'retail_migrator'), logger);
 	context.after(() => migration.destroy());

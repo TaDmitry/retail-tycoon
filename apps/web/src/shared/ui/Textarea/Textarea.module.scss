@@ -1,0 +1,31 @@
+.textarea {
+	resize: vertical;
+
+	width: 100%;
+	min-height: 140px;
+	padding: 14px 18px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+
+	color: var(--color-text);
+
+	background-color: var(--color-input-background);
+
+	transition:
+		border-color 200ms ease,
+		background-color 200ms ease,
+		box-shadow 200ms ease;
+
+	&:hover {
+		border-color: var(--color-border-strong);
+	}
+
+	&:focus-visible {
+		border-color: var(--color-accent);
+		background-color: var(--color-white);
+	}
+}
+
+.error {
+	border-color: color-mix(in srgb, var(--color-status-error) 70%, transparent);
+}

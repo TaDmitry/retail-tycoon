@@ -6,9 +6,10 @@
 	"engines": {
 		"node": "^24.21.0"
 	},
-	"packageManager": "pnpm@12.16.1",
+	"packageManager": "pnpm@12.29.0",
 	"scripts": {
 		"prepare": "husky",
+		"dev": "pnpm --filter @retail-tycoon/web --filter @retail-tycoon/api run --parallel dev",
 		"dev:web": "pnpm --filter @retail-tycoon/web dev",
 		"dev:api": "pnpm --filter @retail-tycoon/api dev",
 		"infra:up": "docker compose --env-file infra/.env.local -f infra/compose.dev.yaml up -d --wait",
@@ -19,24 +20,27 @@
 		"format:check": "prettier --check .",
 		"lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings=0 .",
 		"stylelint": "pnpm --filter @retail-tycoon/web stylelint",
-		"typecheck": "tsc --noEmit && pnpm --filter @retail-tycoon/web typecheck && pnpm --filter @retail-tycoon/api typecheck",
-		"test": "pnpm --filter @retail-tycoon/web test && pnpm --filter @retail-tycoon/api test",
+		"typecheck": "tsc --noEmit \u0026\u0026 pnpm --filter @retail-tycoon/web typecheck \u0026\u0026 pnpm --filter @retail-tycoon/api typecheck",
+		"test": "pnpm --filter @retail-tycoon/web test \u0026\u0026 pnpm --filter @retail-tycoon/api test",
 		"test:e2e": "pnpm --filter @retail-tycoon/web test:e2e",
-		"build": "pnpm --filter @retail-tycoon/web build && pnpm --filter @retail-tycoon/api build",
+		"build": "pnpm --filter @retail-tycoon/web build \u0026\u0026 pnpm --filter @retail-tycoon/api build",
 		"check:files": "node scripts/check-files.mjs",
-		"verify": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm stylelint && pnpm check:files && pnpm test && pnpm build"
+		"verify": "pnpm verify:fast \u0026\u0026 pnpm build",
+		"docs:lint": "markdownlint-cli2 README.md AGENTS.md docs/**/*.md apps/**/README.md \"#**/node_modules/**\" \"#docs/ai/001-foundation-prompt.md\"",
+		"verify:fast": "pnpm format:check \u0026\u0026 pnpm typecheck \u0026\u0026 pnpm lint \u0026\u0026 pnpm stylelint \u0026\u0026 pnpm check:files \u0026\u0026 pnpm docs:lint \u0026\u0026 pnpm test"
 	},
 	"devDependencies": {
-		"@commitlint/cli": "21.2.4",
-		"@commitlint/config-conventional": "21.2.4",
-		"@commitlint/types": "21.2.3",
-		"@types/node": "26.6.5",
-		"eslint": "10.13.0",
+		"@commitlint/cli": "21.3.0",
+		"@commitlint/config-conventional": "21.3.0",
+		"@commitlint/types": "21.3.0",
+		"@types/node": "26.6.12",
+		"eslint": "10.16.0",
 		"eslint-plugin-simple-import-sort": "14.0.0",
 		"husky": "9.1.7",
-		"lint-staged": "17.6.0",
-		"prettier": "3.9.10",
+		"lint-staged": "17.7.0",
+		"prettier": "3.10.2",
 		"typescript": "6.0.3",
-		"typescript-eslint": "8.72.1"
+		"typescript-eslint": "8.75.0",
+		"markdownlint-cli2": "0.24.2"
 	}
 }

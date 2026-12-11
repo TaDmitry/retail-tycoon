@@ -1,5 +1,6 @@
 import { getLocale, getTranslations } from 'next-intl/server';
 
+import { PreviewDialog } from '@/features/foundation/PreviewDialog';
 import { APP_LOCALES } from '@/shared/config/i18n/routing';
 import { Card, CardContent, CardHeader, LinkButton } from '@/shared/ui';
 
@@ -42,10 +43,11 @@ export default async function HomePage() {
 						</CardHeader>
 						<CardContent>
 							<p>{t('previewBody')}</p>
-							<details className={styles.details}>
-								<summary>{t('details')}</summary>
-								<p>{t('detailsBody')}</p>
-							</details>
+							<PreviewDialog
+								title={t('details')}
+								description={t('detailsBody')}
+								close={t('close')}
+							/>
 						</CardContent>
 					</Card>
 				</section>

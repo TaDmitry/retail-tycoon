@@ -9,7 +9,9 @@ Next App Router в `apps/web/src/app/[locale]` владеет маршрутам
 
 `next-intl` связывает proxy, locale segment, request config, типизированные RU/EN сообщения и
 locale-aware links. `en` – fallback. Оба языка имеют URL, `html lang` и локализованные metadata.
-Тема использует системные шрифты и нейтральные токены. Сборка не требует внешних ассетов.
+Тема использует системные шрифты и нейтральные токены. Production PostCSS переводит типографические
+значения px в rem. SVG UI-kit загружаются локально через Turbopack и SVGR. См.
+[правила UI-kit](../../apps/web/src/shared/ui/README.md).
 
 ## API и PostgreSQL
 
@@ -45,3 +47,12 @@ HttpOnly cookies и регрессионных тестов изоляции. П
 Открытый вопрос по приоритету регистрации. §1 PRODUCT относит её к собственным идеям P1, а §4.1
 описывает авторизацию в обязательном пути к игре и §18 включает её в вертикальный срез. При
 согласовании среза нужно уточнить минимальный сценарий доступа для проверяющего.
+
+## Границы проверок
+
+Pre-commit проверяет подготовленные файлы через lint-staged, Markdown и контроль путей. Pre-push
+запускает `verify:fast`. Он включает typecheck, FSD, ESLint, Stylelint, Markdown и unit/smoke-тесты.
+У ESLint и Stylelint порог предупреждений равен нулю. Для асинхронного кода ESLint проверяет
+потерянные Promise, некорректное применение async callbacks и обработку возвращаемых Promise внутри
+try/catch. Тестовые пресеты проверяют ожидания и взаимодействие с DOM. CI добавляет
+production-сборку, аудит зависимостей, Chromium и интеграцию с PostgreSQL.

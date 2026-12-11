@@ -3,16 +3,16 @@
 После передачи вложения [CODEX-FOUNDATION-PROMPT.md](001-foundation-prompt.md) в сообщении поле
 запроса было пустым.
 
-**Codex**
+## Codex
 
 > What would you like me to do with `CODEX-FOUNDATION-PROMPT.md`? I’ll treat its contents as
 > reference material.
 
-**Пользователь**
+## Пользователь
 
-> Начинай реализацию. Там все описано
+> Начинай реализацию
 
-**Codex**
+## Ответ Codex
 
 > Прочитаю документ, сверю описанный объём работ с текущим состоянием ZIVQOR и начну реализацию.
 

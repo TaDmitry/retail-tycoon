@@ -1,0 +1,157 @@
+@use '@/shared/styles/mixins/surfaces' as *;
+
+.notification {
+	--notification-tone: var(--color-status-success);
+
+	isolation: isolate;
+	position: fixed;
+	z-index: 9999;
+	top: 22px;
+	left: 50%;
+	transform: translateX(-50%) translateY(calc(-100% - 28px)) scale(0.96);
+
+	overflow: hidden;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 12px;
+	align-items: center;
+
+	padding: 14px 18px 14px 14px;
+
+	@include floating-surface;
+
+	border-color: color-mix(in srgb, var(--notification-tone) 28%, var(--color-border));
+	border-radius: 16px;
+
+	opacity: 0;
+	background:
+		linear-gradient(
+			135deg,
+			color-mix(in srgb, var(--color-white) 96%, transparent),
+			color-mix(in srgb, var(--color-surface-light) 90%, transparent)
+		),
+		var(--color-white);
+	backdrop-filter: blur(18px);
+	box-shadow:
+		0 18px 44px rgb(3 2 19 / 14%),
+		0 1px 0 rgb(255 255 255 / 52%) inset;
+
+	transition:
+		transform var(--motion-duration-base) var(--motion-ease-emphasized),
+		opacity var(--motion-duration-base) ease;
+}
+
+.notification::before,
+.notification::after {
+	pointer-events: none;
+	content: '';
+	position: absolute;
+}
+
+.notification::before {
+	inset-block: 12px;
+	inset-inline-start: 0;
+
+	width: 3px;
+	border-radius: 999px;
+
+	background-color: var(--notification-tone);
+	box-shadow: 0 0 18px color-mix(in srgb, var(--notification-tone) 45%, transparent);
+}
+
+.notification::after {
+	z-index: 0;
+	inset: -72px auto auto -48px;
+
+	width: 180px;
+	height: 180px;
+	border-radius: 999px;
+
+	background: color-mix(in srgb, var(--notification-tone) 14%, transparent);
+	filter: blur(8px);
+}
+
+.icon {
+	position: relative;
+	z-index: 1;
+
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+
+	width: 34px;
+	height: 34px;
+	border: 1px solid color-mix(in srgb, var(--notification-tone) 24%, transparent);
+	border-radius: 999px;
+
+	color: var(--notification-tone);
+
+	background-color: color-mix(in srgb, var(--notification-tone) 10%, var(--color-white));
+	box-shadow: 0 10px 24px color-mix(in srgb, var(--notification-tone) 18%, transparent);
+}
+
+.text {
+	position: relative;
+	z-index: 1;
+
+	margin: 0;
+
+	font-size: 16px;
+	font-weight: 500;
+	line-height: 1.5;
+	color: var(--color-text);
+	text-align: left;
+}
+
+.open {
+	transform: translateX(-50%) translateY(0) scale(1);
+	opacity: 1;
+}
+
+.closing {
+	transform: translateX(-50%) translateY(calc(-100% - 28px)) scale(0.96);
+	opacity: 0;
+}
+
+.info {
+	--notification-tone: var(--color-accent);
+}
+
+.success {
+	--notification-tone: var(--color-status-success);
+}
+
+.warning {
+	--notification-tone: rgb(217 119 6);
+}
+
+.error {
+	--notification-tone: var(--color-status-error);
+}
+
+@media (width <=480px) {
+	.notification {
+		top: 14px;
+		gap: 10px;
+		padding: 12px 14px 12px 12px;
+		border-radius: 14px;
+	}
+
+	.icon {
+		width: 30px;
+		height: 30px;
+	}
+
+	.text {
+		font-size: 15px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.notification,
+	.open,
+	.closing {
+		transform: translateX(-50%);
+		transition: none;
+	}
+}

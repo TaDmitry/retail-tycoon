@@ -1,0 +1,337 @@
+.root {
+	position: relative;
+	width: 100%;
+}
+
+.trigger {
+	cursor: pointer;
+
+	display: flex;
+	gap: 12px;
+	align-items: center;
+	justify-content: space-between;
+
+	width: 100%;
+	min-height: 42px;
+	padding: 9px 18px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+
+	font: inherit;
+	line-height: 1.5;
+	color: var(--color-text);
+	text-align: left;
+
+	background-color: var(--color-input-background);
+
+	transition:
+		border-color var(--motion-duration-fast) ease,
+		background-color var(--motion-duration-fast) ease,
+		box-shadow var(--motion-duration-fast) ease,
+		opacity var(--motion-duration-fast) ease;
+}
+
+.trigger[data-placeholder='true'] {
+	color: var(--color-text-muted);
+}
+
+.trigger:hover:not(:disabled) {
+	border-color: var(--color-border-strong);
+}
+
+.trigger:focus-visible,
+.trigger[aria-expanded='true'] {
+	border-color: var(--color-accent);
+	background-color: var(--color-white);
+	outline: 2px solid transparent;
+	box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+.trigger[data-invalid='true'] {
+	border-color: color-mix(in srgb, var(--color-status-error) 70%, transparent);
+}
+
+.trigger[data-invalid='true']:focus-visible,
+.trigger[data-invalid='true'][aria-expanded='true'] {
+	border-color: var(--color-status-error);
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-status-error) 72%, transparent);
+}
+
+.trigger:disabled {
+	cursor: not-allowed;
+	opacity: 0.72;
+}
+
+.triggerIcon {
+	transform: rotate(0deg);
+	display: inline-flex;
+	flex: 0 0 auto;
+	transition: transform var(--motion-duration-base) var(--motion-ease-emphasized);
+}
+
+.trigger[aria-expanded='true'] .triggerIcon {
+	transform: rotate(180deg);
+}
+
+.popover {
+	position: absolute;
+	z-index: 20;
+	top: calc(100% + 8px);
+	left: 0;
+	transform-origin: top left;
+
+	width: max-content;
+	max-width: min(340px, calc(100vw - (2 * var(--container-padding))));
+	padding: 14px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+
+	color: var(--color-text);
+
+	background-color: var(--color-surface-control);
+	box-shadow: var(--shadow-popover);
+}
+
+.popover[data-state='open'] {
+	animation: popover-enter var(--motion-duration-base) var(--motion-ease-emphasized) both;
+}
+
+.popover[data-state='closed'] {
+	pointer-events: none;
+	animation: popover-exit var(--motion-duration-base) var(--motion-ease-standard) both;
+}
+
+.calendar,
+.months,
+.month {
+	width: 100%;
+}
+
+.month {
+	display: grid;
+	gap: 10px;
+}
+
+.monthCaption {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+
+	height: 38px;
+	padding-inline: 42px;
+}
+
+.captionLabel {
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.4;
+	text-transform: capitalize;
+}
+
+.navigationButton {
+	cursor: pointer;
+
+	position: absolute;
+	top: 14px;
+
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+
+	width: 38px;
+	height: 38px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-xs);
+
+	color: var(--color-text-muted);
+
+	background-color: transparent;
+
+	transition:
+		color var(--motion-duration-fast) ease,
+		background-color var(--motion-duration-fast) ease,
+		box-shadow var(--motion-duration-fast) ease;
+}
+
+.navigationButton:first-of-type {
+	left: 14px;
+}
+
+.navigationButton:last-of-type {
+	right: 14px;
+}
+
+.navigationButton:hover:not([aria-disabled='true']) {
+	color: var(--color-text);
+	background-color: var(--color-surface-soft);
+}
+
+.navigationButton:focus-visible,
+.dayButton:focus-visible {
+	outline: 2px solid transparent;
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+.navigationButton[aria-disabled='true'] {
+	cursor: default;
+	opacity: 0.32;
+}
+
+.chevron {
+	display: inline-flex;
+}
+
+.chevron[data-orientation='right'] {
+	transform: rotate(180deg);
+}
+
+.chevron[data-orientation='up'] {
+	transform: rotate(90deg);
+}
+
+.chevron[data-orientation='down'] {
+	transform: rotate(-90deg);
+}
+
+.monthGrid {
+	table-layout: fixed;
+	border-spacing: 3px;
+	border-collapse: separate;
+	width: 100%;
+}
+
+.weekday {
+	height: 30px;
+
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1;
+	color: var(--color-text-muted);
+	text-align: center;
+	text-transform: capitalize;
+}
+
+.day {
+	width: 38px;
+	height: 38px;
+	padding: 0;
+	text-align: center;
+}
+
+.dayButton {
+	cursor: pointer;
+
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+
+	width: 38px;
+	height: 38px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-xs);
+
+	font: inherit;
+	font-size: 14px;
+	color: var(--color-text);
+
+	background-color: transparent;
+
+	transition:
+		color var(--motion-duration-fast) ease,
+		background-color var(--motion-duration-fast) ease,
+		box-shadow var(--motion-duration-fast) ease,
+		transform var(--motion-duration-fast) ease;
+}
+
+.dayButton:hover:not(:disabled) {
+	transform: translateY(-1px);
+	background-color: var(--color-surface-soft);
+}
+
+.today:not(.selected) .dayButton {
+	font-weight: 700;
+	box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+
+.selected .dayButton {
+	font-weight: 700;
+	color: var(--color-white);
+	background-color: var(--color-accent);
+}
+
+.hidden {
+	visibility: hidden;
+}
+
+.outside .dayButton {
+	color: var(--color-text-muted);
+	opacity: 0.5;
+}
+
+.dayDisabled .dayButton,
+.dayButton:disabled {
+	cursor: not-allowed;
+	color: var(--color-text-muted);
+	text-decoration: line-through;
+	opacity: 0.38;
+}
+
+@keyframes popover-enter {
+	from {
+		transform: translateY(-8px) scale(0.96);
+		opacity: 0;
+	}
+
+	to {
+		transform: translateY(0) scale(1);
+		opacity: 1;
+	}
+}
+
+@keyframes popover-exit {
+	from {
+		transform: translateY(0) scale(1);
+		opacity: 1;
+	}
+
+	to {
+		transform: translateY(-6px) scale(0.97);
+		opacity: 0;
+	}
+}
+
+@media (width <=480px) {
+	.popover {
+		width: 100%;
+		max-width: 100%;
+		padding: 12px;
+	}
+
+	.navigationButton {
+		top: 12px;
+	}
+
+	.navigationButton:first-of-type {
+		left: 12px;
+	}
+
+	.navigationButton:last-of-type {
+		right: 12px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.triggerIcon {
+		transition: none;
+	}
+
+	.popover[data-state] {
+		animation-duration: 1ms;
+	}
+
+	.dayButton:hover:not(:disabled) {
+		transform: none;
+	}
+}

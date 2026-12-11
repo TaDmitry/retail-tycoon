@@ -10,7 +10,7 @@ import { PlatformLogger } from '../src/platform/observability/platform-logger.js
 
 const localUrl = 'postgresql://retail_runtime:local-fixture@127.0.0.1:55432/retail_tycoon';
 
-void test('accepts the dedicated local URL and rejects malformed ports and unsafe migration targets', () => {
+await test('accepts the dedicated local URL and rejects malformed ports and unsafe migration targets', () => {
 	assert.equal(loadConfig({ DATABASE_URL: localUrl }).port, 4100);
 	assert.throws(() => loadConfig({ DATABASE_URL: localUrl, API_PORT: '1e3' }), /API_PORT/u);
 	assert.throws(() => loadConfig({ DATABASE_URL: localUrl + '?sslmode=disable' }), /DATABASE_URL/u);
@@ -28,7 +28,7 @@ void test('accepts the dedicated local URL and rejects malformed ports and unsaf
 	);
 });
 
-void test('reports liveness independently and returns a sanitized readiness failure', async (context) => {
+await test('reports liveness independently and returns a sanitized readiness failure', async (context) => {
 	const unavailable = createServer((socket) => {
 		socket.destroy();
 	});
