@@ -17,8 +17,11 @@ export default {
 		viewerError: 'We couldn’t check your account.',
 		saveError: 'We couldn’t check for a saved game.',
 		retry: 'Try again',
-		playDialog: 'Sign in to play',
-		playPrompt: 'Sign in or register to start playing and keep your progress.',
+		playDialog: 'How would you like to play?',
+		playPrompt:
+			'Guest progress is temporary and may be lost when you close this tab. An account is required for a permanent save.',
+		playAsGuest: 'Play without an account',
+		guestUnavailable: 'Guest play is not available yet.',
 		authUnavailable: 'Sign-in and registration are coming in a later update.',
 		gameUnavailable: 'The game is still in development. Your progress hasn’t changed.',
 		resetDialog: 'Start a new game?',

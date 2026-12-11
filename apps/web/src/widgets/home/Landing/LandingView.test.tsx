@@ -29,10 +29,63 @@ describe('LandingView', () => {
 		expect(onAuthRequest).toHaveBeenCalledWith({ mode: 'register', intent: 'home' });
 
 		await user.click(screen.getByRole('button', { name: 'Play' }));
-		const dialog = screen.getByRole('dialog', { name: 'Sign in to play' });
+		const dialog = screen.getByRole('dialog', { name: 'How would you like to play?' });
 		expect(dialog).toHaveAccessibleDescription(copy.playPrompt);
 		await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
 		expect(onAuthRequest).toHaveBeenLastCalledWith({ mode: 'signIn', intent: 'play' });
+		await user.click(within(dialog).getByRole('button', { name: 'Register' }));
+		expect(onAuthRequest).toHaveBeenLastCalledWith({ mode: 'register', intent: 'play' });
+	});
+
+	it('sends only the guest game intent after an explicit choice', async () => {
+		const user = userEvent.setup();
+		const onAuthRequest = vi.fn();
+		const onGameRequest = vi.fn();
+		render(
+			<LandingView
+				{...slots}
+				copy={copy}
+				initialState={{ kind: 'guest' }}
+				onAuthRequest={onAuthRequest}
+				onGameRequest={onGameRequest}
+			/>
+		);
+
+		const trigger = screen.getByRole('button', { name: 'Play' });
+		await user.click(trigger);
+		const dialog = screen.getByRole('dialog', { name: 'How would you like to play?' });
+		expect(dialog).toHaveAccessibleDescription(copy.playPrompt);
+		expect(onGameRequest).not.toHaveBeenCalled();
+
+		await user.click(within(dialog).getByRole('button', { name: 'Play without an account' }));
+		expect(onGameRequest).toHaveBeenCalledExactlyOnceWith({ kind: 'start-guest' });
+		expect(onAuthRequest).not.toHaveBeenCalled();
+		expect(dialog).not.toBeInTheDocument();
+		expect(trigger).toHaveFocus();
+	});
+
+	it('dismisses the guest choice without requesting a session or authentication', async () => {
+		const user = userEvent.setup();
+		const onAuthRequest = vi.fn();
+		const onGameRequest = vi.fn();
+		render(
+			<LandingView
+				{...slots}
+				copy={copy}
+				initialState={{ kind: 'guest' }}
+				onAuthRequest={onAuthRequest}
+				onGameRequest={onGameRequest}
+			/>
+		);
+
+		const trigger = screen.getByRole('button', { name: 'Play' });
+		await user.click(trigger);
+		const dialog = screen.getByRole('dialog', { name: 'How would you like to play?' });
+		await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+		expect(dialog).not.toBeInTheDocument();
+		expect(trigger).toHaveFocus();
+		expect(onGameRequest).not.toHaveBeenCalled();
+		expect(onAuthRequest).not.toHaveBeenCalled();
 	});
 
 	it('emits the start intent for an account with an empty save slot', async () => {

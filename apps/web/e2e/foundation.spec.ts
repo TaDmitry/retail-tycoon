@@ -31,12 +31,19 @@ test('switches language and opens the play dialog with the keyboard', async ({ p
 
 	const trigger = page.getByRole('button', { name: 'Играть' });
 	await trigger.press('Enter');
-	const dialog = page.getByRole('dialog', { name: 'Войдите, чтобы играть' });
+	const dialog = page.getByRole('dialog', { name: 'Как хотите играть?' });
 	await expect(dialog).toBeVisible();
 	await expect(dialog).toBeFocused();
+	await expect(dialog).toContainText('может пропасть после закрытия вкладки');
+	await expect(dialog).toContainText('Для постоянного сохранения нужен аккаунт');
 	const close = dialog.getByRole('button', { name: 'Закрыть' });
 	await page.keyboard.press('Shift+Tab');
 	await expect(close).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(dialog.getByRole('button', { name: 'Играть без аккаунта' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(dialog.getByRole('status')).toHaveText('Гостевая игра пока недоступна.');
+	await expect(page).toHaveURL(/\/ru$/u);
 	await page.keyboard.press('Tab');
 	await expect(dialog.getByRole('button', { name: 'Войти' })).toBeFocused();
 	await page.keyboard.press('Enter');
@@ -77,6 +84,34 @@ test('switches language and opens the play dialog with the keyboard', async ({ p
 	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 	await expect(page.getByRole('main')).toContainText('Run a kiosk');
 	expect(errors).toEqual([]);
+});
+
+test('offers guest play in English without creating progress before the session integration', async ({
+	page,
+}) => {
+	await page.goto('/en');
+	const existingStorage = await page.evaluate(() => ({
+		session: Object.entries(sessionStorage),
+		local: Object.entries(localStorage),
+	}));
+	const trigger = page.getByRole('button', { name: 'Play', exact: true });
+	await trigger.click();
+	const dialog = page.getByRole('dialog', { name: 'How would you like to play?' });
+	await expect(dialog).toContainText('Guest progress is temporary');
+	await expect(dialog).toContainText('An account is required for a permanent save');
+	await dialog.getByRole('button', { name: 'Play without an account' }).click();
+	await expect(dialog.getByRole('status')).toHaveText('Guest play is not available yet.');
+	await expect(page).toHaveURL(/\/en$/u);
+
+	await dialog.getByRole('button', { name: 'Close' }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(trigger).toBeFocused();
+	expect(
+		await page.evaluate(() => ({
+			session: Object.entries(sessionStorage),
+			local: Object.entries(localStorage),
+		}))
+	).toEqual(existingStorage);
 });
 
 test('returns a localized route from the root and rejects an unknown locale', async ({

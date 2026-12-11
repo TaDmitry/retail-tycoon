@@ -52,7 +52,7 @@ export function LandingView({
 }: LandingViewProps) {
 	const [state, setState] = useState(initialState);
 	const [dialog, setDialog] = useState<Dialog | null>(null);
-	const [authNotice, setAuthNotice] = useState(false);
+	const [playNotice, setPlayNotice] = useState<'authUnavailable' | 'guestUnavailable' | null>(null);
 	const [gameNotice, setGameNotice] = useState(false);
 	const dialogTitleId = useId();
 	const dialogDescriptionId = useId();
@@ -77,7 +77,7 @@ export function LandingView({
 	function setDialogOpen(open: boolean) {
 		if (!open) {
 			setDialog(null);
-			setAuthNotice(false);
+			setPlayNotice(null);
 		}
 	}
 
@@ -85,7 +85,7 @@ export function LandingView({
 		if (onAuthRequest) {
 			onAuthRequest({ mode, intent });
 		} else if (intent === 'play') {
-			setAuthNotice(true);
+			setPlayNotice('authUnavailable');
 		} else {
 			setDialog({ kind: 'auth', mode });
 		}
@@ -93,7 +93,10 @@ export function LandingView({
 
 	function requestGame(request: GameRequest) {
 		if (onGameRequest) {
+			if (request.kind === 'start-guest') setDialogOpen(false);
 			onGameRequest(request);
+		} else if (request.kind === 'start-guest') {
+			setPlayNotice('guestUnavailable');
 		} else {
 			setGameNotice(true);
 		}
@@ -219,12 +222,28 @@ export function LandingView({
 									? copy.authUnavailable
 									: copy.resetPrompt}
 						</p>
+						{dialog.kind === 'play' && (
+							<>
+								<Button
+									text={copy.playAsGuest}
+									className={styles.primary}
+									onClick={() => {
+										requestGame({ kind: 'start-guest' });
+									}}
+								/>
+								<div
+									className={styles.status}
+									role='status'
+								>
+									{playNotice && copy[playNotice]}
+								</div>
+							</>
+						)}
 						<div className={styles.dialogActions}>
 							{dialog.kind === 'play' && (
 								<>
 									<Button
 										text={copy.signIn}
-										className={styles.registration}
 										onClick={() => {
 											requestAuth('signIn', 'play');
 										}}
@@ -254,14 +273,6 @@ export function LandingView({
 								/>
 							)}
 						</div>
-						{dialog.kind === 'play' && (
-							<div
-								className={styles.status}
-								role='status'
-							>
-								{authNotice && copy.authUnavailable}
-							</div>
-						)}
 					</div>
 				</Modal>
 			)}
