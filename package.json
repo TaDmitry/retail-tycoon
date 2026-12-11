@@ -1,0 +1,42 @@
+{
+	"name": "retail-tycoon",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": "^24.21.0"
+	},
+	"packageManager": "pnpm@12.16.1",
+	"scripts": {
+		"prepare": "husky",
+		"dev:web": "pnpm --filter @retail-tycoon/web dev",
+		"dev:api": "pnpm --filter @retail-tycoon/api dev",
+		"infra:up": "docker compose --env-file infra/.env.local -f infra/compose.dev.yaml up -d --wait",
+		"infra:down": "docker compose --env-file infra/.env.local -f infra/compose.dev.yaml down",
+		"db:migrate": "pnpm --filter @retail-tycoon/api db:migrate",
+		"test:db": "pnpm --filter @retail-tycoon/api test:db",
+		"format": "prettier --write .",
+		"format:check": "prettier --check .",
+		"lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings=0 .",
+		"stylelint": "pnpm --filter @retail-tycoon/web stylelint",
+		"typecheck": "tsc --noEmit && pnpm --filter @retail-tycoon/web typecheck && pnpm --filter @retail-tycoon/api typecheck",
+		"test": "pnpm --filter @retail-tycoon/web test && pnpm --filter @retail-tycoon/api test",
+		"test:e2e": "pnpm --filter @retail-tycoon/web test:e2e",
+		"build": "pnpm --filter @retail-tycoon/web build && pnpm --filter @retail-tycoon/api build",
+		"check:files": "node scripts/check-files.mjs",
+		"verify": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm stylelint && pnpm check:files && pnpm test && pnpm build"
+	},
+	"devDependencies": {
+		"@commitlint/cli": "21.2.4",
+		"@commitlint/config-conventional": "21.2.4",
+		"@commitlint/types": "21.2.3",
+		"@types/node": "26.6.5",
+		"eslint": "10.13.0",
+		"eslint-plugin-simple-import-sort": "14.0.0",
+		"husky": "9.1.7",
+		"lint-staged": "17.6.0",
+		"prettier": "3.9.10",
+		"typescript": "6.0.3",
+		"typescript-eslint": "8.72.1"
+	}
+}

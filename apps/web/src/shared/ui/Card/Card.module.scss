@@ -1,0 +1,79 @@
+@use '../../styles/mixins/surfaces' as *;
+
+.card {
+	@include surface-panel;
+
+	position: relative;
+
+	display: flex;
+	flex-direction: column;
+
+	height: 100%;
+	border-radius: var(--radius-md);
+}
+
+.header,
+.content,
+.footer {
+	padding-inline: 24px;
+}
+
+.header {
+	padding-top: 24px;
+}
+
+.content {
+	flex: 1;
+	padding-top: 12px;
+	padding-bottom: 24px;
+}
+
+.footer {
+	padding-top: 12px;
+	padding-bottom: 24px;
+}
+
+.title {
+	font-size: 24px;
+	font-weight: 600;
+	color: var(--color-text);
+	letter-spacing: -0.04em;
+}
+
+.header > p {
+	color: var(--color-text-muted);
+}
+
+@media (width <=1024px) {
+	.header,
+	.content,
+	.footer {
+		padding-inline: 20px;
+	}
+
+	.header {
+		padding-top: 20px;
+	}
+
+	.content,
+	.footer {
+		padding-bottom: 20px;
+	}
+}
+
+@media (width <=768px) {
+	.header,
+	.content,
+	.footer {
+		padding-inline: 16px;
+	}
+
+	.header {
+		padding-top: 16px;
+	}
+
+	.content,
+	.footer {
+		padding-bottom: 16px;
+	}
+}

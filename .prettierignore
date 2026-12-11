@@ -1,0 +1,12 @@
+PRODUCT.md
+docs/ai/001-foundation-prompt.md
+pnpm-lock.yaml
+.next
+dist
+.cache
+coverage
+playwright-report
+test-results
+next-env.d.ts
+tmp
+.husky/_

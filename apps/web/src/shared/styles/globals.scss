@@ -1,0 +1,27 @@
+@use './variables';
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+body {
+	min-block-size: 100dvh;
+	margin: 0;
+
+	font-family: var(--font-body);
+	line-height: 1.5;
+	color: var(--color-text);
+
+	background: var(--color-background);
+}
+
+:where(a[href], button, summary):focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-accent);
+	outline-offset: var(--focus-ring-offset);
+
+	@media (forced-colors: active) {
+		outline-color: Highlight;
+	}
+}

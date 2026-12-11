@@ -1,0 +1,44 @@
+import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from '@nestjs/common';
+import type { Response } from 'express';
+
+import type { PlatformLogger } from '../observability/platform-logger.js';
+import { requestContext, requestIdFor } from '../observability/request-context.js';
+
+export class DatabaseUnavailableError extends Error {}
+
+const errors: Record<number, readonly [string, string]> = {
+	400: ['INVALID_REQUEST', 'Invalid request'],
+	404: ['NOT_FOUND', 'Resource not found'],
+	413: ['PAYLOAD_TOO_LARGE', 'Payload too large'],
+	415: ['UNSUPPORTED_MEDIA_TYPE', 'Unsupported media type'],
+	503: ['INFRASTRUCTURE_UNAVAILABLE', 'Infrastructure unavailable'],
+};
+
+function statusFor(error: unknown): number {
+	if (error instanceof DatabaseUnavailableError) return 503;
+	if (error instanceof HttpException) return error.getStatus();
+	if (typeof error === 'object' && error !== null && 'type' in error) {
+		if (error.type === 'entity.too.large') return 413;
+		if (error.type === 'entity.parse.failed') return 400;
+		if (error.type === 'encoding.unsupported' || error.type === 'charset.unsupported') return 415;
+	}
+	return 500;
+}
+
+@Catch()
+export class TransportErrorFilter implements ExceptionFilter {
+	constructor(private readonly logger: PlatformLogger) {}
+
+	catch(error: unknown, host: ArgumentsHost): void {
+		const response = host.switchToHttp().getResponse<Response>();
+		const requestId = requestContext.getStore()?.requestId ?? requestIdFor(undefined);
+		const status = statusFor(error);
+		const [code, message] =
+			errors[status] ??
+			(status < 500
+				? ['REQUEST_FAILED', 'Request failed']
+				: ['INTERNAL_ERROR', 'Internal server error']);
+		if (status >= 500) this.logger.operational(code);
+		if (!response.headersSent) response.status(status).json({ code, message, requestId });
+	}
+}

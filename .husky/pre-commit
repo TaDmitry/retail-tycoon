@@ -1,0 +1,3 @@
+set -e
+pnpm exec lint-staged --max-arg-length 6000
+pnpm check:files --staged

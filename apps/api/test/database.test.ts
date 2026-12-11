@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { sql } from 'kysely';
+
+import { createApplication } from '../src/bootstrap.js';
+import { loadDatabaseConfig } from '../src/platform/config/config.js';
+import { createDatabase } from '../src/platform/database/database.js';
+import { migrateDatabase } from '../src/platform/database/migrations.js';
+import { PlatformLogger } from '../src/platform/observability/platform-logger.js';
+
+void test('applies migrations idempotently, limits runtime privileges and reports database readiness', async (context) => {
+	const logger = new PlatformLogger();
+	const migration = createDatabase(loadDatabaseConfig(process.env, 'retail_migrator'), logger);
+	context.after(() => migration.destroy());
+	await migrateDatabase(migration);
+	assert.equal(await migrateDatabase(migration), 0);
+	const recorded = await migration.selectFrom('kysely_migration').select('name').execute();
+	assert(recorded.some((row) => row.name === '001_owned_schema'));
+
+	const runtime = createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger);
+	const app = await createApplication(runtime, logger);
+	context.after(() => app.close());
+	const permission = await sql<{ usage: boolean; create: boolean; metadata_write: boolean }>`
+		select has_schema_privilege('retail_tycoon', 'USAGE') as usage,
+			has_schema_privilege('retail_tycoon', 'CREATE') as create,
+			has_table_privilege('kysely_migration', 'INSERT') as metadata_write
+	`.execute(runtime);
+	assert.deepEqual(permission.rows[0], { usage: true, create: false, metadata_write: false });
+
+	await app.listen(0, '127.0.0.1');
+	const response = await fetch((await app.getUrl()) + '/health/ready');
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), { status: 'ok' });
+});

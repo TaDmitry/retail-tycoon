@@ -1,0 +1,50 @@
+.button {
+	--button-icon-gap: 10px;
+	--button-icon-size: 18px;
+
+	cursor: pointer;
+
+	display: inline-flex;
+	gap: var(--button-icon-gap);
+	align-items: center;
+	justify-content: center;
+
+	text-align: center;
+	text-decoration: none;
+
+	-webkit-tap-highlight-color: transparent;
+}
+
+.disabled,
+.button:disabled,
+.button[aria-disabled='true'] {
+	pointer-events: none;
+	cursor: not-allowed;
+	transform: none;
+	opacity: 0.4;
+}
+
+.label {
+	display: inline-block;
+	white-space: nowrap;
+}
+
+.icon {
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+
+	inline-size: var(--button-icon-size);
+	block-size: var(--button-icon-size);
+}
+
+.hasIcon {
+	display: inline-flex;
+	gap: var(--button-icon-gap);
+	align-items: center;
+}
+
+.iconRight .icon {
+	margin: 0;
+}
