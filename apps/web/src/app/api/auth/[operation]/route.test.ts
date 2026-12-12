@@ -80,6 +80,19 @@ describe('auth BFF', () => {
 		expect(response.headers.getSetCookie()).toEqual([cookie + '; Path=/; HttpOnly; SameSite=Lax']);
 	});
 
+	it.each(['session', 'account'])('forwards infrastructure errors from %s', async (operation) => {
+		const error = { code: 'INFRASTRUCTURE_UNAVAILABLE' };
+		upstream.mockResolvedValue(Response.json(error, { status: 503 }));
+		const response = await GET(
+			request(operation, { headers: { Cookie: cookie } }),
+			context(operation)
+		);
+		expect(response.status).toBe(503);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(response.headers.getSetCookie()).toEqual([]);
+		expect(await response.json()).toEqual(error);
+	});
+
 	it('distinguishes an unavailable Nest transport from a guest response', async () => {
 		upstream.mockRejectedValue(new TypeError('connection refused'));
 		const response = await GET(request('session'), context('session'));

@@ -3,12 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import { sql } from 'kysely';
+import { Pool } from 'pg';
 
 import { createApplication } from '../src/bootstrap.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import { loadDatabaseConfig } from '../src/platform/config/config.js';
 import { createDatabase } from '../src/platform/database/database.js';
 import { migrateDatabase } from '../src/platform/database/migrations.js';
+import { DatabaseUnavailableError } from '../src/platform/errors/transport-error.js';
 import { PlatformLogger } from '../src/platform/observability/platform-logger.js';
 import { testAuth } from './auth-config.js';
 
@@ -110,7 +112,34 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 
 	const expected = { user: { email, emailVerified: false } };
 	assert.deepEqual(await (await request('session', { cookie: sessionCookie })).json(), expected);
-	const initialOwner = await app.get(AuthService).requireOwner(sessionCookie);
+	const auth = app.get(AuthService);
+	const initialOwner = await auth.requireOwner(sessionCookie);
+	const connect = context.mock.method(Pool.prototype, 'connect', () => {
+		throw new Error('PostgreSQL connection unavailable');
+	});
+	try {
+		await assert.rejects(auth.requireOwner(sessionCookie), DatabaseUnavailableError);
+		for (const operation of ['session', 'account']) {
+			const response = await request(operation, { cookie: sessionCookie });
+			assert.equal(response.status, 503);
+			assert.equal(response.headers.get('set-cookie'), null);
+			assert.match(response.headers.get('cache-control') ?? '', /no-store/u);
+			const { requestId, ...body } = (await response.json()) as Record<string, unknown>;
+			assert.equal(typeof requestId, 'string');
+			assert.deepEqual(body, {
+				code: 'INFRASTRUCTURE_UNAVAILABLE',
+				message: 'Infrastructure unavailable',
+			});
+		}
+	} finally {
+		connect.mock.restore();
+	}
+	for (const operation of ['session', 'account']) {
+		const response = await request(operation, { cookie: sessionCookie });
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), expected);
+	}
+	assert.deepEqual(await auth.requireOwner(sessionCookie), initialOwner);
 	const otherRegistration = await request('register', { body: { email: other, password } });
 	assert.equal(otherRegistration.status, 201);
 	const otherCookie = otherRegistration.headers.getSetCookie()[0]?.split(';')[0];
