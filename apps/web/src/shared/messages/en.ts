@@ -8,7 +8,28 @@ export default {
 		register: 'Register',
 		account: 'Account',
 		signOut: 'Sign out',
-		savesUnavailable: 'Permanent saves will be available in a later update.',
+
+		game: {
+			guestMode: 'Guest game',
+			accountMode: 'Account game',
+			warning: 'Progress is temporary and may be lost when you close this tab.',
+			day: 'Day',
+			of: 'of',
+			balance: 'Business balance',
+			personal: 'Personal funds',
+			stage: 'Business stage',
+			kiosk: 'Kiosk',
+			outlet: 'Outlet',
+			rented: 'Rented kiosk',
+			home: 'Back to home',
+			resume: 'Continue guest game',
+			invalid: 'Guest save damaged. Retry or confirm a new game.',
+			incompatible: 'Unsupported guest save format. Retry with a compatible version or start over.',
+			blocked: 'Allow tab storage in your browser and try again.',
+			quota: 'Not enough tab storage. Free space and try again. Your previous save is unchanged.',
+			changed: 'The save changed. Check again.',
+			unavailable: 'We couldn’t open the game. Return home and check your save.',
+		},
 		auth: {
 			email: 'Email',
 			password: 'Password',
@@ -39,14 +60,12 @@ export default {
 		playPrompt:
 			'Guest progress is temporary and may be lost when you close this tab. An account is required for a permanent save.',
 		playAsGuest: 'Play without an account',
-		guestUnavailable: 'Guest play is not available yet.',
-		gameUnavailable: 'The game is still in development. Your progress hasn’t changed.',
+
 		resetDialog: 'Start a new game?',
 		resetPrompt:
 			'Starting a new game permanently deletes your current progress. This cannot be undone.',
 		resetConfirm: 'Delete progress and start over',
 		cancel: 'Cancel',
 		close: 'Close',
-		preview: 'Development preview',
 	},
 };

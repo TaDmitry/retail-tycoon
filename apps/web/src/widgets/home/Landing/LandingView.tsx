@@ -10,9 +10,11 @@ import {
 } from 'react';
 
 import { AccountForm, accountRequest, type AccountViewer } from '@/features/auth/account';
+import { accountGame } from '@/features/game/session';
 import type en from '@/shared/messages/en';
 import { Button, Modal, Title } from '@/shared/ui';
 
+import { GuestActions } from './GuestActions';
 import styles from './Landing.module.scss';
 import {
 	type AuthRequest,
@@ -21,6 +23,7 @@ import {
 	type LandingReader,
 	type LandingState,
 } from './model';
+import { sessionReader } from './reader';
 
 export type LandingCopy = typeof en.home;
 
@@ -30,7 +33,6 @@ type Dialog = (
 
 const primaryLabels = {
 	'guest': 'play',
-	'account': 'play',
 	'empty': 'play',
 	'saved': 'continue',
 	'checking-viewer': 'wait',
@@ -45,7 +47,6 @@ interface LandingViewProps {
 	intro: ReactNode;
 	initialState: LandingState;
 	reader?: LandingReader;
-	preview?: boolean;
 	live?: boolean;
 	onAuthRequest?: (request: AuthRequest) => void;
 	onGameRequest?: (request: GameRequest) => void;
@@ -57,15 +58,14 @@ export function LandingView({
 	intro,
 	initialState,
 	reader,
-	preview = false,
 	live = false,
 	onAuthRequest,
 	onGameRequest,
 }: LandingViewProps) {
 	const [state, setState] = useState(initialState);
 	const [dialog, setDialog] = useState<Dialog | null>(null);
-	const [guestNotice, setGuestNotice] = useState(false);
-	const [gameNotice, setGameNotice] = useState(false);
+	const [viewer, setViewer] = useState<AccountViewer | null>(null);
+	const [gamePending, setGamePending] = useState(false);
 	const [authPending, setAuthPending] = useState(false);
 	const [logoutPending, setLogoutPending] = useState(false);
 	const [logoutError, setLogoutError] = useState(false);
@@ -79,25 +79,27 @@ export function LandingView({
 	const dialogTitleId = useId();
 	const dialogDescriptionId = useId();
 
-	const refreshViewer = useCallback(() => {
-		checkRequest.current?.abort();
-		const controller = new AbortController();
-		checkRequest.current = controller;
-		setState({ kind: 'checking-viewer' });
-		accountRequest('session', undefined, controller.signal)
-			.then((viewer) => {
-				if (!controller.signal.aborted)
-					setState(viewer ? { kind: 'account', viewer } : { kind: 'guest' });
-			})
-			.catch(() => {
-				if (!controller.signal.aborted) setState({ kind: 'viewer-error' });
+	const refreshViewer = useCallback(
+		(known?: AccountViewer) => {
+			checkRequest.current?.abort();
+			const controller = new AbortController();
+			checkRequest.current = controller;
+			const { signal } = controller;
+			checkLanding(reader ?? sessionReader(signal, setViewer, known), (next) => {
+				if (!signal.aborted) setState(next);
+			}).catch(() => {
+				if (!signal.aborted) setState({ kind: 'viewer-error' });
 			});
-	}, []);
+		},
+		[reader]
+	);
 
 	useEffect(() => {
 		if (!live) return;
 		// Schedule the initial status read after mount so a Strict Mode replay can cancel it.
-		const timer = setTimeout(refreshViewer, 0);
+		const timer = setTimeout(() => {
+			refreshViewer();
+		}, 0);
 		return () => {
 			clearTimeout(timer);
 			checkRequest.current?.abort();
@@ -130,7 +132,6 @@ export function LandingView({
 		'viewer-error': copy.viewerError,
 		'save-error': copy.saveError,
 		'guest': '',
-		'account': gameNotice ? copy.savesUnavailable : '',
 		'empty': '',
 		'saved': '',
 	}[state.kind];
@@ -141,7 +142,6 @@ export function LandingView({
 				nextFocus.current = 'play';
 			}
 			setDialog(null);
-			setGuestNotice(false);
 		}
 	}
 
@@ -157,20 +157,21 @@ export function LandingView({
 	function authenticated(viewer: AccountViewer, intent: AuthRequest['intent']) {
 		checkRequest.current?.abort();
 		nextFocus.current = intent;
-		setState({ kind: 'account', viewer });
-		setGameNotice(intent === 'play');
+		setViewer(viewer);
+		refreshViewer(viewer);
 		setDialogOpen(false);
 	}
 
 	async function logout() {
-		if (logoutRequest.current) return;
+		if (logoutRequest.current || gamePending) return;
 		logoutRequest.current = true;
 		setLogoutPending(true);
 		setLogoutError(false);
 		try {
 			await accountRequest('logout');
 			nextFocus.current = 'guest';
-			setGameNotice(false);
+			checkRequest.current?.abort();
+			setViewer(null);
 			setState({ kind: 'guest' });
 		} catch {
 			setLogoutError(true);
@@ -184,20 +185,25 @@ export function LandingView({
 		if (onGameRequest) {
 			if (request.kind === 'start-guest') setDialogOpen(false);
 			onGameRequest(request);
-		} else if (request.kind === 'start-guest') {
-			setGuestNotice(true);
-		} else {
-			setGameNotice(true);
+			return;
 		}
+		if (request.kind === 'start-guest' || gamePending || logoutRequest.current) return;
+		setGamePending(true);
+		accountGame(request)
+			.then(() => {
+				window.location.assign('?game=account');
+			})
+			.catch(() => {
+				setGamePending(false);
+				setState({ kind: 'save-error' });
+			});
 	}
 
 	function activatePrimary(event: MouseEvent<HTMLButtonElement>) {
+		if (gamePending || logoutPending) return;
 		switch (state.kind) {
 			case 'guest':
 				setDialog({ kind: 'play', opener: event.currentTarget });
-				break;
-			case 'account':
-				setGameNotice(true);
 				break;
 			case 'empty':
 				requestGame({ kind: 'start' });
@@ -206,14 +212,8 @@ export function LandingView({
 				requestGame({ kind: 'continue', saveVersion: state.saveVersion });
 				break;
 			case 'viewer-error':
-				if (live) refreshViewer();
-				break;
 			case 'save-error':
-				if (reader) {
-					checkLanding(reader, setState).catch(() => {
-						setState({ kind: 'viewer-error' });
-					});
-				}
+				refreshViewer();
 				break;
 		}
 	}
@@ -253,13 +253,13 @@ export function LandingView({
 							/>
 						</div>
 					)}
-					{state.kind === 'account' && (
+					{viewer && (
 						<details className={styles.account}>
 							<summary ref={accountSummaryRef}>{copy.account}</summary>
-							<p>{state.viewer.email}</p>
+							<p>{viewer.email}</p>
 							<Button
 								text={copy.signOut}
-								aria-disabled={logoutPending || undefined}
+								aria-disabled={logoutPending || gamePending || undefined}
 								onClick={() => {
 									logout().catch(() => {
 										setLogoutError(true);
@@ -274,14 +274,17 @@ export function LandingView({
 			</header>
 
 			<main className={styles.main}>
-				{preview && <p className={styles.preview}>{copy.preview}</p>}
 				{intro}
 				<div className={styles.playActions}>
 					<Button
 						ref={primaryRef}
 						className={styles.primary}
 						text={copy[primaryLabels[state.kind]]}
-						aria-disabled={checking || (failed && !reader && !live) ? true : undefined}
+						aria-disabled={
+							gamePending || logoutPending || checking || (failed && !reader && !live)
+								? true
+								: undefined
+						}
 						aria-haspopup={state.kind === 'guest' ? 'dialog' : undefined}
 						onClick={activatePrimary}
 					/>
@@ -297,6 +300,7 @@ export function LandingView({
 					{state.kind === 'saved' && (
 						<Button
 							text={copy.newGame}
+							disabled={gamePending || logoutPending}
 							aria-haspopup='dialog'
 							onClick={(event) => {
 								setDialog({
@@ -312,7 +316,7 @@ export function LandingView({
 					className={styles.status}
 					role='status'
 				>
-					{status || (gameNotice && state.kind !== 'account' && copy.gameUnavailable)}
+					{gamePending ? copy.wait : status}
 				</div>
 			</main>
 
@@ -362,21 +366,16 @@ export function LandingView({
 									{dialog.kind === 'play' ? copy.playPrompt : copy.resetPrompt}
 								</p>
 								{dialog.kind === 'play' && (
-									<>
-										<Button
-											text={copy.playAsGuest}
-											className={styles.primary}
-											onClick={() => {
-												requestGame({ kind: 'start-guest' });
-											}}
-										/>
-										<div
-											className={styles.status}
-											role='status'
-										>
-											{guestNotice && copy.guestUnavailable}
-										</div>
-									</>
+									<GuestActions
+										copy={copy}
+										onStart={
+											onGameRequest
+												? () => {
+														requestGame({ kind: 'start-guest' });
+													}
+												: undefined
+										}
+									/>
 								)}
 								<div className={styles.dialogActions}>
 									{dialog.kind === 'play' && (live || onAuthRequest) && (

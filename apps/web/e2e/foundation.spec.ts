@@ -41,8 +41,7 @@ test('switches language and opens the play dialog with the keyboard', async ({ p
 	await expect(close).toBeFocused();
 	await page.keyboard.press('Tab');
 	await expect(dialog.getByRole('button', { name: 'Играть без аккаунта' })).toBeFocused();
-	await page.keyboard.press('Enter');
-	await expect(dialog.getByRole('status')).toHaveText('Гостевая игра пока недоступна.');
+
 	await expect(page).toHaveURL(/\/ru$/u);
 	await page.keyboard.press('Tab');
 	await expect(dialog.getByRole('button', { name: 'Войти' })).toBeFocused();
@@ -87,7 +86,7 @@ test('switches language and opens the play dialog with the keyboard', async ({ p
 	expect(errors).toEqual([]);
 });
 
-test('offers guest play in English without creating progress before the session integration', async ({
+test('offers guest play in English without creating progress before explicit selection', async ({
 	page,
 }) => {
 	await page.goto('/en');
@@ -100,8 +99,7 @@ test('offers guest play in English without creating progress before the session 
 	const dialog = page.getByRole('dialog', { name: 'How would you like to play?' });
 	await expect(dialog).toContainText('Guest progress is temporary');
 	await expect(dialog).toContainText('An account is required for a permanent save');
-	await dialog.getByRole('button', { name: 'Play without an account' }).click();
-	await expect(dialog.getByRole('status')).toHaveText('Guest play is not available yet.');
+	await expect(dialog.getByRole('button', { name: 'Play without an account' })).toBeVisible();
 	await expect(page).toHaveURL(/\/en$/u);
 
 	await dialog.getByRole('button', { name: 'Close' }).click();

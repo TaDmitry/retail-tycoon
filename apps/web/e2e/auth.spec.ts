@@ -40,7 +40,7 @@ test('registers in Russian, restores play intent, signs out and signs in again f
 	});
 	await registration.getByRole('button', { name: 'Регистрация' }).press('Enter');
 	await expect(registration).toHaveCount(0);
-	await expect(page.getByRole('status')).toHaveText(/Постоянные сохранения появятся/u);
+	await expect(play).toBeVisible();
 	await expect(play).toBeFocused();
 	await expect(page).toHaveURL(/\/ru$/u);
 	await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
@@ -65,6 +65,11 @@ test('registers in Russian, restores play intent, signs out and signs in again f
 	});
 	expect(crossOrigin.status()).toBe(403);
 
+	await play.click();
+	await expect(page.getByText('День 1 из 365')).toBeVisible();
+	const saved = (await (await page.request.get('/api/v1/game')).json()) as unknown;
+	await page.getByRole('link', { name: 'На главную' }).click();
+	await expect(page).toHaveURL(/\/ru$/u);
 	await page.reload();
 	const account = page.getByText('Аккаунт', { exact: true });
 	await account.press('Enter');
@@ -79,7 +84,7 @@ test('registers in Russian, restores play intent, signs out and signs in again f
 	const login = page.getByRole('dialog', { name: 'Sign in' });
 	await login.getByRole('textbox', { name: 'Email' }).fill(email);
 	await page.mouse.click(2, 2);
-	await expect(login.getByRole('textbox')).toHaveValue(email);
+	await expect(login.getByRole('textbox', { name: 'Email' })).toHaveValue(email);
 	await login.getByLabel(/^Password\*?$/u).fill('incorrect');
 	await login.getByRole('button', { name: 'Sign in' }).click();
 	await expect(login.getByRole('alert')).toHaveText('The email or password is incorrect.');
@@ -88,7 +93,8 @@ test('registers in Russian, restores play intent, signs out and signs in again f
 	await login.getByRole('button', { name: 'Sign in' }).click();
 	await expect(login).toHaveCount(0);
 	await expect(page.getByText('Account', { exact: true })).toBeFocused();
-	await expect(page.getByText(/Permanent saves will be available/u)).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Continue game' })).toBeVisible();
+	expect(await (await page.request.get('/api/v1/game')).json()).toEqual(saved);
 	await expect(page).toHaveURL(/\/en$/u);
 });
 
@@ -112,8 +118,8 @@ test('keeps guest choice available after a failed account check and retries the 
 	await expect(page.getByRole('button', { name: 'Play', exact: true })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Play without an account' }).press('Enter');
 	const dialog = page.getByRole('dialog');
-	await dialog.getByRole('button', { name: 'Play without an account' }).press('Enter');
-	await expect(dialog.getByRole('status')).toHaveText('Guest play is not available yet.');
+	await expect(dialog.getByRole('button', { name: 'Play without an account' })).toBeVisible();
+	await expect(dialog).toBeFocused();
 	await page.keyboard.press('Escape');
 	await expect(dialog).toHaveCount(0);
 	try {

@@ -5,21 +5,17 @@ import { LinkButton, Title } from '@/shared/ui';
 
 import styles from './Landing.module.scss';
 import { LandingClient } from './LandingClient';
-import { isLandingPreview } from './preview';
 
 const languageNames = { en: 'English', ru: 'Русский' } as const;
 
-export async function LandingPage({ preview }: { preview?: string | string[] }) {
+export async function LandingPage({ mode }: { mode?: 'guest' | 'account' }) {
 	const [locale, { home: copy }] = await Promise.all([getLocale(), getMessages()]);
-	const scenario =
-		process.env.NODE_ENV === 'development' && isLandingPreview(preview) ? preview : undefined;
-	const languageHref = scenario ? { pathname: '/', query: { landing: scenario } } : '/';
-
 	return (
 		<LandingClient
-			key={scenario ?? 'landing'}
+			key={mode ?? 'landing'}
 			copy={copy}
-			preview={scenario}
+			mode={mode}
+			locale={locale}
 			languages={
 				<div
 					role='group'
@@ -30,7 +26,7 @@ export async function LandingPage({ preview }: { preview?: string | string[] }) 
 						<LinkButton
 							key={language}
 							className={styles.language}
-							href={languageHref}
+							href={mode ? { pathname: '/', query: { game: mode } } : '/'}
 							locale={language}
 							lang={language}
 							hrefLang={language}
@@ -54,7 +50,7 @@ export async function LandingPage({ preview }: { preview?: string | string[] }) 
 						</div>
 					</div>
 					<Title className={styles.title}>{copy.title}</Title>
-					<p className={styles.description}>{copy.description}</p>
+					{!mode && <p className={styles.description}>{copy.description}</p>}
 				</>
 			}
 		/>
