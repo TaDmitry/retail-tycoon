@@ -17,7 +17,7 @@ export async function LandingPage({ preview }: { preview?: string | string[] }) 
 
 	return (
 		<LandingClient
-			key={scenario ?? 'guest'}
+			key={scenario ?? 'landing'}
 			copy={copy}
 			preview={scenario}
 			languages={

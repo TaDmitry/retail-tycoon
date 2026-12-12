@@ -1,0 +1,210 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+
+import { sql } from 'kysely';
+import { Pool } from 'pg';
+
+import { createApplication } from '../src/bootstrap.js';
+import { AuthService } from '../src/modules/auth/auth.service.js';
+import { loadDatabaseConfig } from '../src/platform/config/config.js';
+import { createDatabase } from '../src/platform/database/database.js';
+import { migrateDatabase } from '../src/platform/database/migrations.js';
+import { DatabaseUnavailableError } from '../src/platform/errors/transport-error.js';
+import { PlatformLogger } from '../src/platform/observability/platform-logger.js';
+import { testAuth } from './auth-config.js';
+
+await test('auth enforces credential, session and ownership boundaries on PostgreSQL', async (context) => {
+	const logger = new PlatformLogger();
+	const migration = createDatabase(loadDatabaseConfig(process.env, 'retail_migrator'), logger);
+	await migrateDatabase(migration);
+	const runtime = createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger);
+	const config = { ...testAuth, origin: 'https://retail.example.test', secure: true };
+	const app = await createApplication(runtime, config, logger);
+	const email = randomUUID() + '@example.test';
+	const other = randomUUID() + '@example.test';
+	const password = 'sufficient-length-test-password';
+	context.after(async () => {
+		await app.close();
+		try {
+			await sql`delete from auth."user" where email in (${email}, ${other})`.execute(migration);
+		} finally {
+			await migration.destroy();
+		}
+	});
+	await app.listen(0, '127.0.0.1');
+	const base = (await app.getUrl()) + '/internal/auth/';
+
+	const request = (
+		operation: string,
+		options: {
+			body?: object;
+			cookie?: string;
+			origin?: string;
+			bridge?: string;
+			owner?: string;
+		} = {}
+	) =>
+		fetch(base + operation, {
+			method: options.body ? 'POST' : 'GET',
+			body: options.body ? JSON.stringify(options.body) : null,
+			headers: {
+				'Content-Type': 'application/json',
+				'X-Auth-Bridge': options.bridge ?? config.bffSecret,
+				'Origin': options.origin ?? config.origin,
+				'Cookie': options.cookie ?? '',
+				'X-User-Id': options.owner ?? '',
+			},
+		});
+
+	assert.equal((await request('session', { bridge: 'invalid' })).status, 403);
+	assert.equal((await request('account')).status, 401);
+	assert.equal(
+		(await request('register', { body: { email, password }, origin: 'https://other.example.test' }))
+			.status,
+		403
+	);
+	assert.equal((await request('register', { body: { email, password: 'short' } })).status, 400);
+	assert.equal(
+		(await request('register', { body: { email, password, emailVerified: true } })).status,
+		400
+	);
+
+	const registrations = await Promise.all([
+		request('register', { body: { email, password } }),
+		request('register', { body: { email: '  ' + email.toUpperCase() + ' ', password } }),
+	]);
+	assert.deepEqual(registrations.map(({ status }) => status).sort(), [201, 409]);
+	const registration = registrations.find(({ ok }) => ok);
+	assert(registration);
+	assert.deepEqual(await registration.json(), { user: { email, emailVerified: false } });
+	const headers = registration.headers.getSetCookie();
+	assert.equal(headers.length, 1);
+	const [cookie] = headers;
+	assert(cookie);
+	assert.match(cookie, /^__Host-retail\.session_token=/u);
+	assert.match(cookie, /; HttpOnly/iu);
+	assert.match(cookie, /; SameSite=Lax/iu);
+	assert.match(cookie, /; Secure/iu);
+	assert.match(cookie, /; Path=\//iu);
+	assert.match(cookie, /Max-Age=604800/iu);
+	assert.doesNotMatch(cookie, /Domain=/iu);
+	const sessionCookie = cookie.split(';')[0];
+	assert(sessionCookie);
+	assert.equal(registration.headers.get('cache-control'), 'no-store');
+	for (const status of [409, 409, 409, 429]) {
+		assert.equal((await request('register', { body: { email, password } })).status, status);
+	}
+
+	const stored = await sql<{ password: string }>`
+		select a.password from auth.account a join auth."user" u on u.id = a."userId" where u.email = ${email}
+	`.execute(migration);
+	assert.equal(stored.rows.length, 1);
+	assert.match(stored.rows[0]?.password ?? '', /^\$argon2id\$/u);
+	const invalidSession = await request('session', {
+		cookie: '__Host-retail.session_token=invalid',
+	});
+	assert.deepEqual(await invalidSession.json(), { user: null });
+	assert.equal(
+		(await request('account', { cookie: sessionCookie + '; ' + sessionCookie })).status,
+		401
+	);
+
+	const expected = { user: { email, emailVerified: false } };
+	assert.deepEqual(await (await request('session', { cookie: sessionCookie })).json(), expected);
+	const auth = app.get(AuthService);
+	const initialOwner = await auth.requireOwner(sessionCookie);
+	const connect = context.mock.method(Pool.prototype, 'connect', () => {
+		throw new Error('PostgreSQL connection unavailable');
+	});
+	try {
+		await assert.rejects(auth.requireOwner(sessionCookie), DatabaseUnavailableError);
+		for (const operation of ['session', 'account']) {
+			const response = await request(operation, { cookie: sessionCookie });
+			assert.equal(response.status, 503);
+			assert.equal(response.headers.get('set-cookie'), null);
+			assert.match(response.headers.get('cache-control') ?? '', /no-store/u);
+			const { requestId, ...body } = (await response.json()) as Record<string, unknown>;
+			assert.equal(typeof requestId, 'string');
+			assert.deepEqual(body, {
+				code: 'INFRASTRUCTURE_UNAVAILABLE',
+				message: 'Infrastructure unavailable',
+			});
+		}
+	} finally {
+		connect.mock.restore();
+	}
+	for (const operation of ['session', 'account']) {
+		const response = await request(operation, { cookie: sessionCookie });
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), expected);
+	}
+	assert.deepEqual(await auth.requireOwner(sessionCookie), initialOwner);
+	const otherRegistration = await request('register', { body: { email: other, password } });
+	assert.equal(otherRegistration.status, 201);
+	const otherCookie = otherRegistration.headers.getSetCookie()[0]?.split(';')[0];
+	assert(otherCookie);
+	const otherOwner = await app.get(AuthService).requireOwner(otherCookie);
+	assert.notEqual(otherOwner.id, initialOwner.id);
+	const spoofed = await request('account', { cookie: sessionCookie, owner: otherOwner.id });
+	assert.deepEqual(await spoofed.json(), expected);
+
+	const wrongPassword = await request('login', { body: { email, password: 'wrong' } });
+	const missingUser = await request('login', {
+		body: { email: randomUUID() + '@example.test', password: 'wrong' },
+	});
+	assert.equal(wrongPassword.status, 401);
+	assert.equal(missingUser.status, 401);
+	const { code: wrongCode, message: wrongMessage } = JSON.parse(
+		await wrongPassword.text()
+	) as Record<string, unknown>;
+	const { code: missingCode, message: missingMessage } = JSON.parse(
+		await missingUser.text()
+	) as Record<string, unknown>;
+	assert.deepEqual([wrongCode, wrongMessage], [missingCode, missingMessage]);
+
+	const login = await request('login', { body: { email, password } });
+	assert.equal(login.status, 201);
+	assert.deepEqual(await login.json(), expected);
+	const loginCookie = login.headers.getSetCookie()[0]?.split(';')[0];
+	assert(loginCookie && loginCookie !== sessionCookie);
+	const logout = await request('logout', { body: {}, cookie: sessionCookie });
+	assert.equal(logout.status, 201);
+	assert.match(logout.headers.get('set-cookie') ?? '', /Max-Age=0/iu);
+	assert.equal((await request('account', { cookie: sessionCookie })).status, 401);
+	assert.equal((await request('account', { cookie: loginCookie })).status, 200);
+	await sql`update auth.session set "expiresAt" = now() - interval '1 second' where "userId" = ${initialOwner.id}`.execute(
+		migration
+	);
+	assert.deepEqual(await (await request('session', { cookie: loginCookie })).json(), {
+		user: null,
+	});
+	assert.equal((await request('account', { cookie: loginCookie })).status, 401);
+
+	const limited = randomUUID() + '@example.test';
+	const attempts = await Promise.all(
+		Array.from({ length: 10 }, () =>
+			request('login', { body: { email: limited, password: 'wrong' } })
+		)
+	);
+	assert.equal(attempts.filter(({ status }) => status === 401).length, 8);
+	assert.equal(attempts.filter(({ status }) => status === 429).length, 2);
+
+	const access = await sql<{
+		ddl: boolean;
+		fast_path: boolean;
+		session_delete: boolean;
+		passwords_update: boolean;
+	}>`
+		select has_schema_privilege('auth', 'CREATE') as ddl,
+			has_table_privilege('auth.session', 'UPDATE') as fast_path,
+			has_table_privilege('auth.session', 'DELETE') as session_delete,
+			has_table_privilege('auth.account', 'UPDATE') as passwords_update
+	`.execute(runtime);
+	assert.deepEqual(access.rows[0], {
+		ddl: false,
+		fast_path: false,
+		session_delete: true,
+		passwords_update: false,
+	});
+});

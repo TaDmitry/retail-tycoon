@@ -1,4 +1,7 @@
+import type { AccountViewer } from '@/features/auth/account';
+
 export type LandingState =
+	| { kind: 'account'; viewer: AccountViewer }
 	| { kind: 'guest' | 'checking-viewer' | 'viewer-error' }
 	| { kind: 'empty' | 'checking-save' | 'save-error' }
 	| { kind: 'saved'; saveVersion: string };

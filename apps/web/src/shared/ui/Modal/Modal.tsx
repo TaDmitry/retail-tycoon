@@ -17,6 +17,9 @@ interface ModalBaseProps {
 	setIsModalOpened: (state: boolean) => void;
 	classNameContent?: string;
 	withBackground?: boolean;
+	preventClose?: boolean;
+	instantClose?: boolean;
+	returnFocusTo?: HTMLElement;
 	text?: string;
 	onRequestClose?: (fn: () => void) => void;
 }
@@ -60,6 +63,9 @@ export function Modal({
 	setIsModalOpened,
 	classNameContent,
 	withBackground = false,
+	preventClose = false,
+	instantClose = false,
+	returnFocusTo,
 	onRequestClose,
 	'aria-label': ariaLabel,
 	'aria-labelledby': ariaLabelledBy,
@@ -74,14 +80,15 @@ export function Modal({
 	const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const closeWithAnimation = useCallback(() => {
-		if (closeRequestedRef.current) {
+		if (preventClose || closeRequestedRef.current) {
 			return;
 		}
 
 		closeRequestedRef.current = true;
 		if (
-			typeof window.matchMedia === 'function' &&
-			window.matchMedia('(prefers-reduced-motion: reduce)').matches
+			instantClose ||
+			(typeof window.matchMedia === 'function' &&
+				window.matchMedia('(prefers-reduced-motion: reduce)').matches)
 		) {
 			setIsModalOpened(false);
 			return;
@@ -90,10 +97,12 @@ export function Modal({
 		closeTimerRef.current = setTimeout(() => {
 			setIsModalOpened(false);
 		}, CLOSE_ANIMATION_DURATION_MS);
-	}, [setIsModalOpened]);
+	}, [instantClose, preventClose, setIsModalOpened]);
 
 	const { contentRef, handlers } = useModalAccessibility({
 		isOpen: state.isOpen,
+		isActive: state.isOpen || state.isClosing,
+		returnFocusTo,
 		onRequestClose,
 		closeWithAnimation,
 	});

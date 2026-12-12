@@ -29,7 +29,7 @@ test('switches language and opens the play dialog with the keyboard', async ({ p
 	await expect(page.getByRole('link', { name: 'Русский' })).toHaveAttribute('aria-current', 'page');
 	await expect(page.getByRole('main')).toContainText('Управляйте ларьком');
 
-	const trigger = page.getByRole('button', { name: 'Играть' });
+	const trigger = page.getByRole('button', { name: 'Играть', exact: true });
 	await trigger.press('Enter');
 	const dialog = page.getByRole('dialog', { name: 'Как хотите играть?' });
 	await expect(dialog).toBeVisible();
@@ -47,9 +47,10 @@ test('switches language and opens the play dialog with the keyboard', async ({ p
 	await page.keyboard.press('Tab');
 	await expect(dialog.getByRole('button', { name: 'Войти' })).toBeFocused();
 	await page.keyboard.press('Enter');
-	await expect(dialog.getByRole('status')).toContainText('Вход и регистрация появятся');
+	const signIn = page.getByRole('dialog', { name: 'Войти' });
+	await expect(signIn.getByLabel(/^Пароль\*?$/u)).toHaveAccessibleName('Пароль');
 	await page.keyboard.press('Escape');
-	await expect(dialog).toHaveCount(0);
+	await expect(signIn).toHaveCount(0);
 	await expect(trigger).toBeFocused();
 
 	await page.evaluate(() => {
@@ -136,7 +137,7 @@ test('keeps production in the guest scenario when given a development preview UR
 		const trigger = navigation.getByRole('button', { name: label });
 		await trigger.click();
 		const dialog = page.getByRole('dialog', { name: label });
-		await expect(dialog).toContainText('Sign-in and registration are coming');
+		await expect(dialog.getByRole('textbox', { name: 'Email' })).toBeVisible();
 		await dialog.getByRole('button', { name: 'Close' }).click();
 		await expect(trigger).toBeFocused();
 	}

@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import { type Migration, Migrator } from 'kysely/migration';
 
+import { authMigration } from '../../modules/auth/auth-migration.js';
 import type { Database } from './database.js';
 
 const migrations: Record<string, Migration> = {
@@ -10,6 +11,7 @@ const migrations: Record<string, Migration> = {
 			await sql`grant usage on schema retail_tycoon to retail_runtime`.execute(db);
 		},
 	},
+	'002_auth': authMigration,
 };
 
 export async function migrateDatabase(db: Database): Promise<number> {

@@ -1,0 +1,19 @@
+.form {
+	display: grid;
+	gap: 0.875rem;
+	min-inline-size: 0;
+
+	p[role='status']:empty {
+		position: absolute;
+	}
+
+	p[role='alert'] {
+		color: var(--color-status-error);
+	}
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.625rem;
+}
