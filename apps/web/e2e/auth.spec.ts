@@ -30,6 +30,8 @@ test('registers in Russian, restores play intent, signs out and signs in again f
 	);
 
 	await emailInput.fill(email);
+	await page.mouse.click(2, 2);
+	await expect(emailInput).toHaveValue(email);
 	const passwordInput = registration.getByLabel(/^Пароль\*?$/u);
 	await expect(passwordInput).toHaveAccessibleName('Пароль');
 	await passwordInput.fill(password);
@@ -76,6 +78,8 @@ test('registers in Russian, restores play intent, signs out and signs in again f
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	const login = page.getByRole('dialog', { name: 'Sign in' });
 	await login.getByRole('textbox', { name: 'Email' }).fill(email);
+	await page.mouse.click(2, 2);
+	await expect(login.getByRole('textbox')).toHaveValue(email);
 	await login.getByLabel(/^Password\*?$/u).fill('incorrect');
 	await login.getByRole('button', { name: 'Sign in' }).click();
 	await expect(login.getByRole('alert')).toHaveText('The email or password is incorrect.');

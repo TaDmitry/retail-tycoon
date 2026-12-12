@@ -17,6 +17,7 @@ interface ModalBaseProps {
 	setIsModalOpened: (state: boolean) => void;
 	classNameContent?: string;
 	withBackground?: boolean;
+	closeOnBackdropClick?: boolean;
 	preventClose?: boolean;
 	instantClose?: boolean;
 	returnFocusTo?: HTMLElement;
@@ -63,6 +64,7 @@ export function Modal({
 	setIsModalOpened,
 	classNameContent,
 	withBackground = false,
+	closeOnBackdropClick = true,
 	preventClose = false,
 	instantClose = false,
 	returnFocusTo,
@@ -132,7 +134,7 @@ export function Modal({
 				withBackground && styles.withBackground,
 				withBackground && state.bgVisible && styles.bgVisible
 			)}
-			{...handlers.overlay}
+			{...(closeOnBackdropClick ? handlers.overlay : {})}
 		>
 			<div
 				ref={contentRef}

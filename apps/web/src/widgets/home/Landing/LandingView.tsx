@@ -322,6 +322,7 @@ export function LandingView({
 					aria-describedby={dialog.kind === 'auth' ? undefined : dialogDescriptionId}
 					setIsModalOpened={setDialogOpen}
 					returnFocusTo={dialog.opener}
+					closeOnBackdropClick={dialog.kind !== 'auth'}
 					preventClose={authPending}
 					instantClose={dialog.kind === 'auth'}
 					classNameContent={styles.modalContent}
