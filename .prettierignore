@@ -1,5 +1,5 @@
 PRODUCT.md
-docs/ai/001-foundation-prompt.md
+docs/ai/000-stage/001-foundation-prompt.md
 pnpm-lock.yaml
 .next
 dist

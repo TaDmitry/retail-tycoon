@@ -1,3 +1,3 @@
 * text=auto eol=lf
 PRODUCT.md -text whitespace=cr-at-eol,-blank-at-eol
-docs/ai/001-foundation-prompt.md -text whitespace=cr-at-eol,-blank-at-eol
+docs/ai/000-stage/001-foundation-prompt.md -text whitespace=cr-at-eol,-blank-at-eol

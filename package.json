@@ -26,7 +26,7 @@
 		"build": "pnpm --filter @retail-tycoon/web build \u0026\u0026 pnpm --filter @retail-tycoon/api build",
 		"check:files": "node scripts/check-files.mjs",
 		"verify": "pnpm verify:fast \u0026\u0026 pnpm build",
-		"docs:lint": "markdownlint-cli2 README.md AGENTS.md PLAN.md docs/**/*.md apps/**/README.md \"#**/node_modules/**\" \"#docs/ai/001-foundation-prompt.md\"",
+		"docs:lint": "markdownlint-cli2 README.md AGENTS.md PLAN.md docs/**/*.md apps/**/README.md \"#**/node_modules/**\" \"#docs/ai/000-stage/001-foundation-prompt.md\"",
 		"verify:fast": "pnpm format:check \u0026\u0026 pnpm typecheck \u0026\u0026 pnpm lint \u0026\u0026 pnpm stylelint \u0026\u0026 pnpm check:files \u0026\u0026 pnpm docs:lint \u0026\u0026 pnpm test"
 	},
 	"devDependencies": {
