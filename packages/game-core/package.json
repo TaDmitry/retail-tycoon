@@ -1,0 +1,6 @@
+{
+	"name": "@retail-tycoon/game-core",
+	"private": true,
+	"type": "module",
+	"exports": "./index.ts"
+}

@@ -15,6 +15,7 @@
 		"stylelint": "stylelint --max-warnings=0 \"src/**/*.{scss,css}\""
 	},
 	"dependencies": {
+		"@retail-tycoon/game-core": "workspace:*",
 		"@hookform/resolvers": "6.0.0",
 		"clsx": "2.1.1",
 		"next": "16.5.1",

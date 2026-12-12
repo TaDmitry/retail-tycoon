@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
+import { isGame, version } from '@retail-tycoon/game-core';
 import { sql } from 'kysely';
 import { Pool } from 'pg';
 
@@ -148,6 +149,70 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	assert.notEqual(otherOwner.id, initialOwner.id);
 	const spoofed = await request('account', { cookie: sessionCookie, owner: otherOwner.id });
 	assert.deepEqual(await spoofed.json(), expected);
+
+	const gamePath = '../../api/v1/game';
+	const start = { kind: 'start' };
+	const readGame = async (cookie: string) => {
+		const response = await request(gamePath, { cookie });
+		assert.equal(response.status, 200);
+		const { game } = (await response.json()) as { game: unknown };
+		assert(isGame(game));
+		return game;
+	};
+	assert.equal((await request(gamePath)).status, 401);
+	assert.equal((await request(gamePath, { body: start, owner: initialOwner.id })).status, 401);
+	assert.equal(
+		(await request(gamePath, { body: { ...start, userId: otherOwner.id }, cookie: sessionCookie }))
+			.status,
+		400
+	);
+	assert.deepEqual(await (await request(gamePath, { cookie: sessionCookie })).json(), {
+		game: null,
+	});
+	const race = async (body: object) => {
+		const results = await Promise.all(
+			[1, 2].map(() => request(gamePath, { cookie: sessionCookie, body }))
+		);
+		assert.deepEqual(results.map((r) => r.status).sort(), [201, 412]);
+	};
+	await race(start);
+	const original = await readGame(sessionCookie);
+	const replace = { kind: 'replace', saveVersion: version(original) };
+	assert.deepEqual(
+		await (await request(gamePath, { cookie: otherCookie, owner: initialOwner.id })).json(),
+		{ game: null }
+	);
+	assert.equal((await request(gamePath, { cookie: otherCookie, body: replace })).status, 412);
+	assert.equal((await request(gamePath, { cookie: otherCookie, body: start })).status, 201);
+	const independent = await readGame(otherCookie);
+	assert.notEqual(original.id, independent.id);
+	await migration.transaction().execute(async (trx) => {
+		await sql`select owner_id from retail_tycoon.game where owner_id=${initialOwner.id} for update`.execute(
+			trx
+		);
+		assert.equal((await request(gamePath, { cookie: sessionCookie, body: replace })).status, 503);
+	});
+	assert.deepEqual(await readGame(sessionCookie), original);
+	await race(replace);
+	const next = await readGame(sessionCookie);
+	assert.notEqual(next.id, original.id);
+	assert.equal((await request(gamePath, { cookie: sessionCookie, body: replace })).status, 412);
+	assert.deepEqual(await readGame(sessionCookie), next);
+	assert.deepEqual(await readGame(otherCookie), independent);
+	const restarted = await createApplication(
+		createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger),
+		config,
+		logger
+	);
+	try {
+		await restarted.listen(0, '127.0.0.1');
+		const restored = await fetch((await restarted.getUrl()) + '/api/v1/game', {
+			headers: { 'X-Auth-Bridge': config.bffSecret, 'Cookie': sessionCookie },
+		});
+		assert.deepEqual(await restored.json(), { game: next });
+	} finally {
+		await restarted.close();
+	}
 
 	const wrongPassword = await request('login', { body: { email, password: 'wrong' } });
 	const missingUser = await request('login', {
