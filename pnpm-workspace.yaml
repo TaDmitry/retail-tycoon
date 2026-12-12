@@ -1,6 +1,7 @@
 packages:
   - '.'
   - 'apps/*'
+  - 'packages/*'
 
 pmOnFail: download
 engineStrict: true

@@ -1,7 +1,6 @@
-import type { AccountViewer } from '@/features/auth/account';
+import type { AccountAction } from '@/features/game/session';
 
 export type LandingState =
-	| { kind: 'account'; viewer: AccountViewer }
 	| { kind: 'guest' | 'checking-viewer' | 'viewer-error' }
 	| { kind: 'empty' | 'checking-save' | 'save-error' }
 	| { kind: 'saved'; saveVersion: string };
@@ -16,10 +15,7 @@ export interface AuthRequest {
 	intent: 'home' | 'play';
 }
 
-export type GameRequest =
-	| { kind: 'start-guest' }
-	| { kind: 'start' }
-	| { kind: 'continue' | 'replace'; saveVersion: string };
+export type GameRequest = { kind: 'start-guest' } | AccountAction;
 
 export async function checkLanding(reader: LandingReader, report: (state: LandingState) => void) {
 	report({ kind: 'checking-viewer' });

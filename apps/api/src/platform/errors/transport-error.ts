@@ -10,6 +10,7 @@ const errors: Record<number, readonly [string, string]> = {
 	400: ['INVALID_REQUEST', 'Invalid request'],
 	401: ['UNAUTHORIZED', 'Authentication failed'],
 	403: ['FORBIDDEN', 'Request forbidden'],
+	412: ['STALE_GAME', 'Saved game changed'],
 	409: ['REGISTRATION_FAILED', 'Registration failed'],
 	429: ['RATE_LIMITED', 'Too many requests'],
 	404: ['NOT_FOUND', 'Resource not found'],

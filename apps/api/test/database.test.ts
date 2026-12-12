@@ -20,7 +20,13 @@ await test('applies migrations idempotently, limits runtime privileges and repor
 	assert(recorded.some((row) => row.name === '001_owned_schema'));
 	assert(recorded.some((row) => row.name === '002_auth'));
 
+	assert(recorded.some((row) => row.name === '003_game'));
 	const runtime = createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger);
+	const grants =
+		await sql`select has_table_privilege('retail_tycoon.game','DELETE') as remove,has_column_privilege('retail_tycoon.game','owner_id','UPDATE') as transfer`.execute(
+			runtime
+		);
+	assert.deepEqual(grants.rows[0], { remove: false, transfer: false });
 	const app = await createApplication(runtime, testAuth, logger);
 	context.after(() => app.close());
 	const permission = await sql<{ usage: boolean; create: boolean; metadata_write: boolean }>`

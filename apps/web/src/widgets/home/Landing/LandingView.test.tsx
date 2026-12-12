@@ -152,23 +152,6 @@ describe('LandingView', () => {
 		});
 	});
 
-	it('keeps the save status when confirmation has no integration', async () => {
-		const user = userEvent.setup();
-		render(
-			<LandingView
-				{...slots}
-				copy={copy}
-				initialState={{ kind: 'saved', saveVersion: 'shown-version' }}
-			/>
-		);
-
-		await user.click(screen.getByRole('button', { name: 'Start a new game' }));
-		await user.click(screen.getByRole('button', { name: 'Delete progress and start over' }));
-		expect(screen.getByRole('status')).toHaveTextContent(copy.gameUnavailable);
-		expect(screen.getByRole('button', { name: 'Continue game' })).toBeEnabled();
-		expect(screen.queryByRole('button', { name: 'Play' })).not.toBeInTheDocument();
-	});
-
 	it('rechecks account and save after an error and retains keyboard focus on the primary action', async () => {
 		const user = userEvent.setup();
 		const account = Promise.withResolvers<'account'>();

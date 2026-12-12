@@ -56,6 +56,36 @@ describe('Modal', () => {
 		document.body.style.overflow = '';
 	});
 
+	it('ignores backdrop clicks without disabling Escape and blocks both during submission', async () => {
+		const user = userEvent.setup();
+		const close = vi.fn();
+		const view = (pending: boolean) => (
+			<Modal
+				aria-label='Sign in'
+				closeOnBackdropClick={false}
+				instantClose
+				preventClose={pending}
+				setIsModalOpened={close}
+			/>
+		);
+		const { rerender } = render(view(true));
+		const dialog = screen.getByRole('dialog');
+		await waitFor(() => {
+			expect(dialog).toHaveFocus();
+		});
+		// eslint-disable-next-line testing-library/no-node-access
+		const overlay = dialog.parentElement;
+		if (!overlay) throw new Error('Missing backdrop');
+		fireEvent.click(overlay);
+		await user.keyboard('{Escape}');
+		expect(close).not.toHaveBeenCalled();
+		rerender(view(false));
+		fireEvent.click(overlay);
+		expect(close).not.toHaveBeenCalled();
+		await user.keyboard('{Escape}');
+		expect(close).toHaveBeenCalledExactlyOnceWith(false);
+	});
+
 	it('uses labelled dialog metadata and closes only from the overlay surface', async () => {
 		const setIsModalOpened = vi.fn();
 
