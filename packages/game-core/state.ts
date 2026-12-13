@@ -1,5 +1,6 @@
 import { catalog } from './catalog.ts';
 import { createOutlet, isNatural, isValuation, KIOSK_CAPACITY, type Outlet } from './inventory.ts';
+import { type Report, validReports } from './simulation.ts';
 export const FORMAT = 3;
 const start = { campaignDays: 365, capitalCents: 1_000_000, personalCents: 0, day: 1 } as const;
 
@@ -16,7 +17,8 @@ export interface Game {
 	revision: number;
 	start: typeof start;
 	day: number;
-	status: 'active';
+	status: 'active' | 'complete';
+	reports: Report[];
 	stage: 'kiosk';
 	businessCents: number;
 	personalCents: number;
@@ -38,7 +40,7 @@ function initial(id: string, seed: string) {
 	} as const;
 }
 export function createGame(id: string, seed: string): Game {
-	return { ...initial(id, seed), format: FORMAT, outlet: createOutlet(1) };
+	return { ...initial(id, seed), reports: [], format: FORMAT, outlet: createOutlet(1) };
 }
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 // JSONB can reorder object keys.
@@ -120,7 +122,7 @@ export function decodeGame(value: unknown): Game | null {
 		return null;
 	const game = createGame(value.id, value.seed);
 	if (value.format === 1 || value.format === 2) {
-		const { opening, ...base } = game;
+		const { opening, reports, ...base } = game;
 		const legacy = { ...base, operations: [] };
 		if (value.format === 1)
 			return matches(value, {
@@ -158,7 +160,33 @@ export function decodeGame(value: unknown): Game | null {
 		})
 	)
 		return null;
-	const expected = { ...game, ...current };
+	if (!validReports(value.reports)) return null;
+	const reports = value.reports;
+	if (current.revision - initialState.revision < reports.length) return null;
+	// The kiosk can only gain inventory between consecutive closings.
+	let units = initialState.outlet.stock.reduce((sum, row) => sum + row.quantity, 0);
+	for (const report of reports) {
+		if (report.endingUnits + report.sold < units) return null;
+		units = report.endingUnits;
+	}
+	if (current.outlet.stock.reduce((sum, row) => sum + row.quantity, 0) < units) return null;
+	const capital = (position: Opening) =>
+		position.outlet.stock.reduce(
+			(sum, row) => sum + BigInt(row.totalCostCents),
+			BigInt(position.businessCents)
+		);
+	const total = capital(current);
+	if (total !== reports.reduce((sum, r) => sum + BigInt(r.grossCents), capital(initialState)))
+		return null;
+	if (current.revision !== initialState.revision && total > BigInt(Number.MAX_SAFE_INTEGER))
+		return null;
+	const expected: Game = {
+		...game,
+		...current,
+		reports,
+		day: Math.min(reports.length + 1, start.campaignDays),
+		status: reports.length === start.campaignDays ? 'complete' : 'active',
+	};
 	return matches(value, expected) ? expected : null;
 }
 export function isGame(value: unknown): value is Game {
@@ -166,4 +194,13 @@ export function isGame(value: unknown): value is Game {
 }
 export function version(game: Game) {
 	return game.id + ':' + String(game.revision);
+}
+export function snapshot(game: Game) {
+	const { reports, ...state } = game;
+	return state;
+}
+export function hydrate(state: unknown, reports: unknown) {
+	if (!record(state) || !Array.isArray(reports) || Object.hasOwn(state, 'reports')) return null;
+	if (state.format === FORMAT) return decodeGame({ ...state, reports });
+	return reports.length === 0 ? decodeGame(state) : null;
 }

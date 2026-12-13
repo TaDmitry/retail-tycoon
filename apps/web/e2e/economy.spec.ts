@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { expect, type Page, test } from '@playwright/test';
-import { decodeGuest, type Game } from '@retail-tycoon/game-core';
+import { decodeGuest, execute, type Game } from '@retail-tycoon/game-core';
 
 function button(page: Page, name: string) {
 	return page.getByRole('button', { name, exact: true });
@@ -18,6 +18,7 @@ async function fits(page: Page) {
 	).toBe(true);
 }
 async function openGame(page: Page, guest: boolean) {
+	const email = randomUUID() + '@example.test';
 	const raw = () => page.evaluate(() => sessionStorage.getItem('retail.guest'));
 	async function snapshot(): Promise<Game> {
 		if (!guest)
@@ -33,13 +34,13 @@ async function openGame(page: Page, guest: boolean) {
 		await button(page, 'Play without an account').click();
 	} else {
 		await button(page, 'Register').click();
-		await dialog.getByRole('textbox', { name: 'Email' }).fill(randomUUID() + '@example.test');
+		await dialog.getByRole('textbox', { name: 'Email' }).fill(email);
 		await dialog.getByLabel(/^Password\*?$/u).fill('a-sufficiently-long-test-password');
 		await dialog.getByRole('button', { name: 'Register' }).click();
 		await button(page, 'Play').click();
 	}
 
-	return { raw, snapshot, dialog };
+	return { raw, snapshot, dialog, email };
 }
 async function failOnce(page: Page, guest: boolean) {
 	if (guest) {
@@ -63,8 +64,31 @@ async function failOnce(page: Page, guest: boolean) {
 		);
 	}
 }
+function next(game: Game) {
+	const result = execute(game, {
+		kind: 'advance',
+		gameId: game.id,
+		commandId: randomUUID(),
+		revision: game.revision,
+		outletId: 1,
+		day: game.day,
+	});
+	if ('error' in result) throw Error(result.error);
+	return result.game;
+}
+async function checkInterruptedDay(page: Page, guest: boolean, raw: () => Promise<string | null>) {
+	const before = await raw();
+	await failOnce(page, guest);
+	await button(page, 'Next day').press('Enter');
+	await expect(page.getByRole('main').getByRole('alert')).toContainText(
+		guest ? 'Not enough tab storage' : 'No confirmation'
+	);
+	expect(await raw()).toBe(before);
+	if (guest) await button(page, 'Next day').press('Enter');
+	else await page.reload();
+}
 for (const mode of ['guest', 'account'] as const) {
-	test(mode + ' saves purchases and prices across reloads', async ({ page }) => {
+	test(mode + ' completes two trading days and recovers interrupted saves', async ({ page }) => {
 		const guest = mode === 'guest';
 		const traffic: string[] = [];
 		page.on('request', (request) => {
@@ -126,6 +150,68 @@ for (const mode of ['guest', 'account'] as const) {
 			retailCents: 110,
 		});
 		expect(ready.outlet.stock[2]).toMatchObject({ quantity: 50, totalCostCents: 6000 });
+		const first = next(ready);
+		await checkInterruptedDay(page, guest, raw);
+		await expect(page.getByText('Day 2 of 365')).toBeVisible();
+		await button(page, 'Daily reports').click();
+		await expect(page.getByRole('heading', { name: 'Day report 1' })).toBeVisible();
+		await expect(page.getByText('Gross profit')).toBeVisible();
+		await expect(page.getByText('Unmet demand')).toBeVisible();
+		expect(await snapshot()).toEqual(first);
+		await fits(page);
+		await page.reload();
+		await expect(page.getByText('Day 2 of 365')).toBeVisible();
+		await expect(page.getByText('Last day · 1')).toBeVisible();
+		expect(await snapshot()).toEqual(first);
+		await page.getByRole('link', { name: 'Русский' }).click();
+		await expect(page.getByText('День 2 из 365')).toBeVisible();
+		await fits(page);
+		await button(page, 'Следующий день').press('Enter');
+		await expect(page.getByRole('heading', { name: 'Отчёт за день 2' })).toBeVisible();
+		await expect(page.getByText('День 3 из 365')).toBeVisible();
+		const second = next(first);
+		expect(await snapshot()).toEqual(second);
+		await page.getByRole('combobox', { name: 'Журнал дней' }).selectOption('1');
+		await expect(page.getByRole('heading', { name: 'Отчёт за день 1' })).toBeVisible();
+		await fits(page);
+		await button(page, 'Закупки').click();
+		await expect(page.getByRole('textbox', { name: 'Количество · Хлеб' })).toBeVisible();
+		await fits(page);
 		expect(guest ? traffic : await raw()).toEqual(guest ? [] : null);
 	});
 }
+
+test('two account tabs cannot close the same day twice', async ({ page, context }) => {
+	const { snapshot, email } = await openGame(page, false);
+	await expect(button(page, 'Next day')).toBeVisible();
+	const second = await context.newPage();
+	await second.goto(page.url());
+	await expect(button(second, 'Next day')).toBeVisible();
+	const initial = await snapshot();
+	const responses = await Promise.all(
+		[page, second].map(async (tab) => {
+			const response = tab.waitForResponse(
+				(r) => r.url().endsWith('/api/v1/game') && r.request().method() === 'POST'
+			);
+			await button(tab, 'Next day').click();
+			return (await response).status();
+		})
+	);
+	expect(responses.slice().sort()).toEqual([201, 412]);
+	const stale = [page, second].at(responses.indexOf(412)) ?? page;
+	await expect(stale.getByRole('main').getByRole('alert')).toContainText('The save changed');
+	await button(stale, 'Reload game').click();
+	await expect(stale.getByText('Day 2 of 365')).toBeVisible();
+	expect(await snapshot()).toEqual(next(initial));
+	await stale.getByRole('link', { name: 'Back to home' }).click();
+	await stale.getByText('Account', { exact: true }).click();
+	await button(stale, 'Sign out').click();
+	await button(stale, 'Sign in').click();
+	const dialog = stale.getByRole('dialog');
+	await dialog.getByRole('textbox', { name: 'Email' }).fill(email);
+	await dialog.getByLabel(/^Password\*?$/u).fill('a-sufficiently-long-test-password');
+	await dialog.getByRole('button', { name: 'Sign in' }).click();
+	await button(stale, 'Continue game').click();
+	await expect(stale.getByText('Last day · 1')).toBeVisible();
+	expect(await snapshot()).toEqual(next(initial));
+});

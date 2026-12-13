@@ -1,19 +1,32 @@
-import { type Command, decodeGame, execute, matches } from '@retail-tycoon/game-core';
+import { type Command, execute, hydrate, matches, snapshot } from '@retail-tycoon/game-core';
 import { sql } from 'kysely';
 
 import type { Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError, GameRejection } from '../../platform/errors/transport-error.js';
 
+export async function readSaved(db: Database, owner: string) {
+	const { rows } = await sql<{ state: unknown; reports: unknown }>`
+ select state, (select coalesce(jsonb_agg(result->'report' order by revision),'[]'::jsonb)
+ from retail_tycoon.ledger where owner_id=g.owner_id and game_id=(g.state->>'id')::uuid and kind='advance') as reports
+ from retail_tycoon.game g where owner_id=${owner}`.execute(db);
+	const row = rows[0];
+	if (!row) return null;
+	const game = hydrate(row.state, row.reports);
+	if (!game) throw new Error('Invalid saved game');
+	return game;
+}
+
 export async function applyCommand(db: Database, owner: string, cmd: Command) {
 	try {
 		return await db.transaction().execute(async (trx) => {
-			const locked = await sql<{
-				state: unknown;
-			}>`select state from retail_tycoon.game where owner_id=${owner} for update`.execute(trx);
+			// Read reports in a fresh statement after waiting for any competing writer.
+			const locked =
+				await sql`select owner_id from retail_tycoon.game where owner_id=${owner} for update`.execute(
+					trx
+				);
 			if (!locked.rows.length) throw new GameRejection('changed');
-			const game = decodeGame(locked.rows[0]?.state);
-			if (!game) throw new Error('Invalid saved game');
-			if (game.id !== cmd.gameId) throw new GameRejection('changed');
+			const game = await readSaved(trx, owner);
+			if (game?.id !== cmd.gameId) throw new GameRejection('changed');
 			const previous = await sql<{ intent: unknown }>`select intent from retail_tycoon.ledger
  where owner_id=${owner} and game_id=${game.id} and command_id=${cmd.commandId}`.execute(trx);
 			if (previous.rows[0]) {
@@ -23,7 +36,7 @@ export async function applyCommand(db: Database, owner: string, cmd: Command) {
 			const outcome = execute(game, cmd);
 			if ('error' in outcome) throw new GameRejection(outcome.error);
 			const next = outcome.game;
-			await sql`update retail_tycoon.game set state=${JSON.stringify(next)}::jsonb where owner_id=${owner}`.execute(
+			await sql`update retail_tycoon.game set state=${JSON.stringify(snapshot(next))}::jsonb where owner_id=${owner}`.execute(
 				trx
 			);
 			await sql`insert into retail_tycoon.ledger(owner_id,game_id,revision,command_id,day,outlet_id,kind,intent,result)

@@ -10,7 +10,7 @@ import {
 	Post,
 	Req,
 } from '@nestjs/common';
-import { createGame, decodeGame, isCommand } from '@retail-tycoon/game-core';
+import { createGame, isCommand, snapshot } from '@retail-tycoon/game-core';
 import type { Request } from 'express';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { DATABASE, type Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError } from '../../platform/errors/transport-error.js';
 import { AuthService } from '../auth/auth.service.js';
-import { applyCommand } from './ledger.js';
+import { applyCommand, readSaved } from './ledger.js';
 
 const command = z.union([
 	z.strictObject({ kind: z.literal('start') }),
@@ -42,13 +42,7 @@ export class GameController {
 	async load(@Req() request: Request) {
 		const { id } = await this.owner(request);
 		try {
-			const { rows } = await sql<{
-				state: unknown;
-			}>`select state from retail_tycoon.game where owner_id=${id}`.execute(this.db);
-			const game = decodeGame(rows[0]?.state);
-			if (!rows.length) return { game: null };
-			if (!game) throw new Error('Invalid saved game');
-			return { game };
+			return { game: await readSaved(this.db, id) };
 		} catch (cause) {
 			throw new DatabaseUnavailableError('Cannot load game', { cause });
 		}
@@ -62,7 +56,7 @@ export class GameController {
 		if (!result.success) throw new BadRequestException();
 		const action = result.data;
 		const game = createGame(randomUUID(), randomUUID());
-		const json = JSON.stringify(game);
+		const json = JSON.stringify(snapshot(game));
 		const query =
 			action.kind === 'start'
 				? sql`insert into retail_tycoon.game(owner_id,state) values (${id},${json}::jsonb) on conflict(owner_id) do nothing returning owner_id`

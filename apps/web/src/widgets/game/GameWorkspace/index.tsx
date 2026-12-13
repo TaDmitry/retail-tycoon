@@ -13,6 +13,7 @@ import {
 import type en from '@/shared/messages/en';
 import { Button, LinkButton, Progress } from '@/shared/ui';
 
+import { Journal, Kiosk } from './Day';
 import styles from './GameWorkspace.module.scss';
 import { Inventory } from './Inventory';
 import { moneyFormatter } from './money';
@@ -31,7 +32,10 @@ export function GameWorkspace({
 	mode: 'guest' | 'account';
 	locale: string;
 }) {
-	const [section, setSection] = useState<'overview' | 'inventory' | 'purchases'>('overview');
+	const [section, setSection] = useState<'overview' | 'inventory' | 'purchases' | 'journal'>(
+		'overview'
+	);
+	const [selectedDay, setSelectedDay] = useState<number>();
 	const [game, setGame] = useState<Game | null>();
 	useEffect(() => {
 		function restore(event: PageTransitionEvent) {
@@ -60,11 +64,12 @@ export function GameWorkspace({
 	const money = moneyFormatter(locale);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<Extract<ChangeResult, { error: string }>['error']>();
+	const [lastAction, setLastAction] = useState<Intent['kind']>();
 	const [success, setSuccess] = useState<Intent['kind']>();
 	const pending = useRef(false);
 	const last = useRef<Command | null>(null);
 	const controls: Controls = {
-		busy,
+		busy: busy || game?.status === 'complete',
 		clear() {
 			setError(undefined);
 			setSuccess(undefined);
@@ -85,6 +90,7 @@ export function GameWorkspace({
 		submit(intent, done) {
 			if (pending.current || !game) return;
 			pending.current = true;
+			setLastAction(intent.kind);
 			setBusy(true);
 			controls.clear();
 			const cmd = {
@@ -105,7 +111,11 @@ export function GameWorkspace({
 						return;
 					}
 					last.current = null;
-					setGame(result.game);
+					setGame((current) =>
+						current?.id === result.game.id && current.revision <= result.game.revision
+							? result.game
+							: current
+					);
 					setSuccess(intent.kind);
 					done();
 				})
@@ -121,6 +131,7 @@ export function GameWorkspace({
 	return (
 		<div className={styles.shell}>
 			<header className={styles.header}>
+				{intro}
 				<nav
 					aria-label={copy.navigation}
 					className={styles.navigation}
@@ -133,39 +144,65 @@ export function GameWorkspace({
 				</nav>
 			</header>
 			<main className={styles.main}>
-				{intro}
 				{game ? (
 					<>
-						<strong>{mode === 'guest' ? labels.guestMode : labels.accountMode}</strong>
-						<label>
-							{labels.day} {game.day} {labels.of} {game.start.campaignDays}
-							<Progress
-								value={game.day}
-								max={game.start.campaignDays}
-							/>
-						</label>
-						<p>
-							{labels.balance} · <strong>{money(game.businessCents)}</strong>
-						</p>
+						<div className={styles.toolbar}>
+							<strong>{mode === 'guest' ? labels.guestMode : labels.accountMode}</strong>
+							<label>
+								{labels.day} {game.day} {labels.of} {game.start.campaignDays}
+								<Progress
+									value={game.day}
+									max={game.start.campaignDays}
+								/>
+							</label>
+							<p>
+								{labels.balance} · <strong>{money(game.businessCents)}</strong>
+							</p>
+							{game.status === 'complete' ? (
+								<strong>{labels.finished}</strong>
+							) : (
+								<Button
+									className={styles.primary}
+									disabled={busy}
+									text={busy && lastAction === 'advance' ? labels.running : labels.nextDay}
+									onClick={() => {
+										controls.submit({ kind: 'advance', day: game.day }, () => {
+											setSelectedDay(game.day);
+											setSection('journal');
+										});
+									}}
+								/>
+							)}
+						</div>
+						{lastAction === 'advance' && controls.feedback}
 						<nav
 							aria-label={labels.sections}
 							className={styles.navigation}
 						>
-							{(['overview', 'purchases', 'inventory'] as const).map((item) => (
+							{(['overview', 'purchases', 'inventory', 'journal'] as const).map((item) => (
 								<Button
 									key={item}
 									text={labels[item]}
-									disabled={busy}
+									disabled={busy || (game.status === 'complete' && item === 'purchases')}
 									aria-pressed={section === item}
 									onClick={() => {
 										controls.clear();
 										setSection(item);
+										setSelectedDay(undefined);
 									}}
 								/>
 							))}
 						</nav>
 						{success && <strong role='status'>{labels[success]}</strong>}
-						{section === 'purchases' ? (
+						{section === 'journal' ? (
+							<Journal
+								game={game}
+								copy={labels}
+								locale={locale}
+								selected={selectedDay}
+								select={setSelectedDay}
+							/>
+						) : section === 'purchases' ? (
 							<Purchases
 								game={game}
 								copy={labels}
@@ -180,20 +217,27 @@ export function GameWorkspace({
 								locale={locale}
 							/>
 						) : (
-							<dl className={styles.metrics}>
-								<div>
-									<dt>{labels.personal}</dt>
-									<dd>{money(game.personalCents)}</dd>
-								</div>
-								<div>
-									<dt>{labels.stage}</dt>
-									<dd>{labels[game.stage]}</dd>
-								</div>
-								<div>
-									<dt>{labels.outlet}</dt>
-									<dd>{labels[game.outlet.tenure]}</dd>
-								</div>
-							</dl>
+							<>
+								<Kiosk
+									game={game}
+									copy={labels}
+									locale={locale}
+								/>
+								<dl className={styles.metrics}>
+									<div>
+										<dt>{labels.personal}</dt>
+										<dd>{money(game.personalCents)}</dd>
+									</div>
+									<div>
+										<dt>{labels.stage}</dt>
+										<dd>{labels[game.stage]}</dd>
+									</div>
+									<div>
+										<dt>{labels.outlet}</dt>
+										<dd>{labels[game.outlet.tenure]}</dd>
+									</div>
+								</dl>
+							</>
 						)}
 						{mode === 'guest' && <p className={styles.status}>{labels.warning}</p>}
 					</>

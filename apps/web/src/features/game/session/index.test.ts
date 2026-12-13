@@ -5,6 +5,7 @@ import {
 	createGame,
 	createOutlet,
 	decodeGame,
+	encodeGuest,
 	isGame,
 	issueStock,
 	receiveStock,
@@ -35,7 +36,7 @@ it('allows only the common starting position, rejects extra keys and stale guest
 		{ format: 4 },
 	])
 		expect(isGame({ ...game, ...patch })).toBe(false);
-	sessionStorage.setItem('retail.guest', JSON.stringify({ ...game, operations: [] }));
+	sessionStorage.setItem('retail.guest', encodeGuest(game, []));
 	expect(startGuest(null)).toBe('changed');
 	expect(readGuest()).toMatchObject({ kind: 'saved', game });
 	sessionStorage.removeItem('retail.guest');
@@ -103,7 +104,7 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 	const id = crypto.randomUUID(),
 		seed = crypto.randomUUID();
 	const current = createGame(id, seed);
-	const { opening, ...legacyBase } = current;
+	const { reports, opening, ...legacyBase } = current;
 	const legacy = {
 		...legacyBase,
 		operations: [],

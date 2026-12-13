@@ -47,6 +47,13 @@ export function Purchases({ game, copy, locale, controls }: { game: Game } & Tra
 	}));
 	const order = quote(game, lines);
 	const invalid = items.some((i) => i.invalid);
+	const hint = invalid
+		? copy.quantityError
+		: !selected.length
+			? copy.selection
+			: typeof order === 'string'
+				? copy[order]
+				: null;
 	const total = selected.reduce(
 		(sum, { product, quantity }) => sum + product.costCents * quantity,
 		0
@@ -63,63 +70,68 @@ export function Purchases({ game, copy, locale, controls }: { game: Game } & Tra
 			<h2 id='purchase-title'>
 				{copy.purchases} · {copy.rented}
 			</h2>
-			<ul className={styles.items}>
-				{items.map(({ product, value, quantity, invalid }) => (
-					<li
-						key={product.id}
-						className={styles.orderItem}
-					>
-						<div>
-							<strong>{product.name[lang]}</strong>
-							<small>
-								{money(product.costCents)} {copy.unit}
-							</small>
-						</div>
-						<Input
-							aria-label={copy.quantity + ' · ' + product.name[lang]}
-							placeholder='0'
-							inputMode='numeric'
-							maxLength={6}
-							value={value}
-							hasError={invalid}
-							onChange={(event) => {
-								controls.clear();
-								setValues({ ...values, [product.id]: event.currentTarget.value });
-							}}
-						/>
-						<small>{copy.quantity}</small>
-						<strong>{invalid ? '–' : money(quantity * product.costCents)}</strong>
-					</li>
-				))}
-			</ul>
-			<div className={styles.cart}>
-				<span>
-					{copy.balance} <strong>{money(game.businessCents)}</strong> · {copy.space}{' '}
-					{freeSpace(game)}
-				</span>
-				<strong aria-live='polite'>
-					{copy.total} · {invalid ? '–' : money(total)}
-				</strong>
-				<Button
-					className={styles.primary}
-					text={copy.order}
-					disabled={invalid || typeof order === 'string' || controls.busy}
-					onClick={() => {
-						controls.clear();
-						setReview(true);
-					}}
-				/>
-				{invalid || typeof order === 'string' ? (
-					<small role='status'>
-						{invalid
-							? copy.quantityError
-							: !selected.length
-								? copy.selection
-								: typeof order === 'string'
-									? copy[order]
-									: null}
-					</small>
-				) : null}
+			<div className={styles.orderBody}>
+				<ul className={styles.items}>
+					{items.map(({ product, value, quantity, invalid }) => (
+						<li
+							key={product.id}
+							className={styles.orderItem}
+						>
+							<div>
+								<strong>{product.name[lang]}</strong>
+								<small>
+									{money(product.costCents)} {copy.unit}
+								</small>
+							</div>
+							<Input
+								aria-label={copy.quantity + ' · ' + product.name[lang]}
+								placeholder='0'
+								onFocus={(event) => {
+									const field = event.currentTarget;
+									const cart = field.closest('section')?.querySelector('aside');
+									if (
+										cart &&
+										cart.getBoundingClientRect().top < field.getBoundingClientRect().bottom &&
+										window.matchMedia('(max-width: 52rem)').matches
+									)
+										field.scrollIntoView({ block: 'center' });
+								}}
+								inputMode='numeric'
+								maxLength={6}
+								value={value}
+								hasError={invalid}
+								onChange={(event) => {
+									controls.clear();
+									setValues({ ...values, [product.id]: event.currentTarget.value });
+								}}
+							/>
+							<small>{copy.subtotal}</small>
+							<strong>{invalid ? '–' : money(quantity * product.costCents)}</strong>
+						</li>
+					))}
+				</ul>
+				<aside
+					className={styles.cart}
+					aria-label={copy.order}
+				>
+					<span>
+						{copy.balance} <strong>{money(game.businessCents)}</strong> · {copy.space}{' '}
+						{freeSpace(game)}
+					</span>
+					<strong aria-live='polite'>
+						{copy.total} · {invalid ? '–' : money(total)}
+					</strong>
+					<Button
+						className={styles.primary}
+						text={copy.order}
+						disabled={invalid || typeof order === 'string' || controls.busy}
+						onClick={() => {
+							controls.clear();
+							setReview(true);
+						}}
+					/>
+					{hint && <small role='status'>{hint}</small>}
+				</aside>
 			</div>
 			{review && (
 				<Modal

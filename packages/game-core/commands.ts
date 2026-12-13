@@ -1,6 +1,7 @@
 import { catalog } from './catalog.ts';
 import { capital, safe } from './finance.ts';
 import { isNatural, receiveStock, type Stock } from './inventory.ts';
+import { type DayEffect, type Observation, observe, settle, validReports } from './simulation.ts';
 import { type Game, record, uuid } from './state.ts';
 
 export const MAX_PRICE_CENTS = 100_000;
@@ -10,7 +11,9 @@ export interface Line {
 	unitCents: number;
 }
 export type Intent =
-	{ kind: 'buy'; lines: Line[] } | { kind: 'price'; productId: string; retailCents: number };
+	| { kind: 'advance'; day: number }
+	| { kind: 'buy'; lines: Line[] }
+	| { kind: 'price'; productId: string; retailCents: number };
 export type Command = Intent & {
 	gameId: string;
 	commandId: string;
@@ -18,6 +21,7 @@ export type Command = Intent & {
 	outletId: number;
 };
 export type Effect =
+	| DayEffect
 	| { kind: 'buy'; cashCents: number; stockCents: number; quantity: number }
 	| { kind: 'price'; previousCents: number };
 export const failures = [
@@ -30,6 +34,7 @@ export const failures = [
 	'quote',
 	'priceError',
 	'overflow',
+	'finished',
 ] as const;
 export type Failure = (typeof failures)[number];
 export type Outcome = { game: Game; effect: Effect } | { error: Failure };
@@ -50,6 +55,7 @@ export function isCommand(value: unknown): value is Command {
 	)
 		return false;
 	const size = Object.keys(value).length;
+	if (value.kind === 'advance') return size === 6 && isNatural(value.day) && value.day > 0;
 	if (value.kind === 'buy')
 		return (
 			size === 6 &&
@@ -142,15 +148,24 @@ function price(game: Game, productId: string, retailCents: number): Outcome {
 	};
 }
 
-export function execute(game: Game, cmd: Command, historical = false): Outcome {
+export function execute(
+	game: Game,
+	cmd: Command,
+	historical: boolean | Observation = false
+): Outcome {
 	if (game.id !== cmd.gameId || game.revision !== cmd.revision) return { error: 'changed' };
 	if (game.outlet.id !== cmd.outletId) return { error: 'product' };
+	if (game.status === 'complete') return { error: 'finished' };
+	if (cmd.kind === 'advance' && cmd.day !== game.day) return { error: 'changed' };
 	try {
 		const result =
-			cmd.kind === 'buy'
-				? purchase(game, cmd.lines, historical)
-				: price(game, cmd.productId, cmd.retailCents);
+			cmd.kind === 'advance'
+				? settle(game, typeof historical === 'object' ? historical : observe(game))
+				: cmd.kind === 'buy'
+					? purchase(game, cmd.lines, historical === true)
+					: price(game, cmd.productId, cmd.retailCents);
 		if ('error' in result) return result;
+		if (cmd.kind === 'advance' && !validReports(result.game.reports)) return { error: 'overflow' };
 		capital(result.game.businessCents, result.game.outlet.stock);
 		result.game.revision = safe(BigInt(game.revision) + 1n);
 		return result;

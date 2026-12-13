@@ -177,7 +177,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	};
 	await race(start);
 	const original = await readGame(sessionCookie);
-	const { opening, ...legacyBase } = original;
+	const { reports, opening, ...legacyBase } = original;
 	const legacy = {
 		...legacyBase,
 		operations: [],
@@ -280,6 +280,20 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	assert.equal(next.outlet.stock[0]?.retailCents, 99);
 	assert.deepEqual(await (await post(paid)).json(), { game: next });
 	assert.equal((await ledger()).length, 2);
+	const day = { ...intent(next), kind: 'advance', day: 1 } satisfies Command;
+	await rollback(day);
+	const winnerDay = await compete(day);
+	assert.equal(next.day, 2);
+	assert.equal(next.reports.length, 1);
+	assert.equal((await post({ ...day, ...intent(next) })).status, 412);
+	const same = { ...intent(next), kind: 'advance', day: 2 } satisfies Command;
+	const repeats = await Promise.all([post(same), post(same), post(same)]);
+	for (const response of repeats) assert.equal(response.status, 201);
+	next = await readGame(sessionCookie);
+	assert.equal(next.day, 3);
+	assert.equal(next.reports.length, 2);
+	assert.deepEqual(await (await post(winnerDay)).json(), { game: next });
+	assert.equal((await ledger()).length, 4);
 	const outage = context.mock.method(Pool.prototype, 'connect', () => {
 		throw new Error('unavailable');
 	});

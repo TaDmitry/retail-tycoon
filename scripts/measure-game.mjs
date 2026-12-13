@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { performance } from 'node:perf_hooks';
 
-import { catalog, createGame, encodeGuest, execute, pack } from '../packages/game-core/index.ts';
+import {
+	catalog,
+	createGame,
+	decodeGuest,
+	encodeGuest,
+	execute,
+	pack,
+	snapshot,
+} from '../packages/game-core/index.ts';
 
 const { chromium } = createRequire(new URL('../apps/web/package.json', import.meta.url))(
 	'@playwright/test'
@@ -59,9 +67,50 @@ try {
 		// Size probes reuse a real receipt shape. These are not playable saves.
 		for (const count of [3650, 10950, 36500]) {
 			const entries = Array.from({ length: count }, () => [randomUUID(), ...entry.slice(1)]);
-			await measure([width, count], { ...start, operations: entries });
+			await measure([width, count], { ...snapshot(start), operations: entries });
 		}
 	}
+	let game = createGame(start.id, '00000000-0000-4000-8000-000000000001');
+	const history = [];
+	function apply(intent) {
+		const cmd = {
+			...intent,
+			commandId: randomUUID(),
+			gameId: game.id,
+			revision: game.revision,
+			outletId: 1,
+		};
+		const result = execute(game, cmd);
+		if (result.error) throw Error(result.error);
+		game = result.game;
+		history.push(pack(cmd, result.effect));
+	}
+	for (let day = 1; day <= 365; day++) {
+		const lines = game.outlet.stock.flatMap((row, i) =>
+			row.quantity < 25
+				? [
+						{
+							productId: row.productId,
+							quantity: 25 - row.quantity,
+							unitCents: catalog[i].costCents,
+						},
+					]
+				: []
+		);
+		if (lines.length) apply({ kind: 'buy', lines });
+		apply({ kind: 'advance', day });
+	}
+	const json = encodeGuest(game, history);
+	if (!decodeGuest(JSON.parse(json))) throw Error('Invalid campaign');
+	await measure(['campaign', history.length], JSON.parse(json));
+	console.log(
+		'decode ms',
+		median(() => decodeGuest(JSON.parse(json))),
+		'account snapshot bytes',
+		Buffer.byteLength(JSON.stringify(snapshot(game))),
+		'response bytes',
+		Buffer.byteLength(JSON.stringify({ game }))
+	);
 	console.log(
 		'quota',
 		await page.evaluate(() => {
