@@ -1,4 +1,11 @@
-import { createGame, FORMAT, type Game, isGame, version } from '@retail-tycoon/game-core';
+import {
+	createGame,
+	decodeGame,
+	FORMAT,
+	type Game,
+	isGame,
+	version,
+} from '@retail-tycoon/game-core';
 
 const key = 'retail.guest';
 export type GuestSlot =
@@ -15,8 +22,15 @@ export function readGuest(): GuestSlot {
 	if (raw === null) return { kind: 'empty', raw };
 	try {
 		const game: unknown = JSON.parse(raw);
-		if (isGame(game)) return { kind: 'saved', game, raw };
-		if (typeof game === 'object' && game !== null && 'format' in game && game.format !== FORMAT)
+		const current = decodeGame(game);
+		if (current) return { kind: 'saved', game: current, raw };
+		if (
+			typeof game === 'object' &&
+			game !== null &&
+			'format' in game &&
+			game.format !== FORMAT &&
+			game.format !== 1
+		)
 			return { kind: 'incompatible', raw };
 	} catch {
 		/* Keep the original until explicit confirmation. */

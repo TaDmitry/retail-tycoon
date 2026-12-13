@@ -10,7 +10,7 @@ import {
 	Post,
 	Req,
 } from '@nestjs/common';
-import { createGame, isGame } from '@retail-tycoon/game-core';
+import { createGame, decodeGame } from '@retail-tycoon/game-core';
 import type { Request } from 'express';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -44,9 +44,9 @@ export class GameController {
 			const { rows } = await sql<{
 				state: unknown;
 			}>`select state from retail_tycoon.game where owner_id=${id}`.execute(this.db);
-			const game = rows[0]?.state;
+			const game = decodeGame(rows[0]?.state);
 			if (!rows.length) return { game: null };
-			if (!isGame(game)) throw new Error('Invalid saved game');
+			if (!game) throw new Error('Invalid saved game');
 			return { game };
 		} catch (cause) {
 			throw new DatabaseUnavailableError('Cannot load game', { cause });
