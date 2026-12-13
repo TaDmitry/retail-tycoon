@@ -123,6 +123,7 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 			{ quantity: 0.5 },
 			{ quantity: 501 },
 			{ totalCostCents: 1 },
+			{ retailCents: 0 },
 			{ retailCents: Number.MAX_SAFE_INTEGER + 1 },
 		]) {
 			expect(

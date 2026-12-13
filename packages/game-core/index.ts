@@ -87,6 +87,7 @@ export function isGame(value: unknown): value is Game {
 			row.quantity > KIOSK_CAPACITY ||
 			!isNatural(row.totalCostCents) ||
 			!isNatural(row.retailCents) ||
+			row.retailCents === 0 ||
 			!isValuation({ quantity: row.quantity, totalCostCents: row.totalCostCents })
 		)
 			return false;
