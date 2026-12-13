@@ -1,6 +1,14 @@
-import { LandingPage } from '@/widgets/home/Landing';
-
+import { GameWorkspace } from '@/widgets/game/GameWorkspace';
+import { landingContent, LandingPage } from '@/widgets/home/Landing';
 export default async function HomePage({ searchParams }: PageProps<'/[locale]'>) {
 	const { game } = await searchParams;
-	return <LandingPage mode={game === 'guest' || game === 'account' ? game : undefined} />;
+	if (game === 'guest' || game === 'account')
+		return (
+			<GameWorkspace
+				key={game}
+				mode={game}
+				{...await landingContent(game)}
+			/>
+		);
+	return <LandingPage />;
 }

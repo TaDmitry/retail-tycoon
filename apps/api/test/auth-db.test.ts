@@ -177,6 +177,20 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	};
 	await race(start);
 	const original = await readGame(sessionCookie);
+	const legacy = {
+		...original,
+		format: 1,
+		stock: [],
+		outlet: { id: 1, type: 'kiosk', tenure: 'rented' },
+	};
+	await sql`update retail_tycoon.game set state=${JSON.stringify(legacy)}::jsonb where owner_id=${initialOwner.id}`.execute(
+		migration
+	);
+	assert.deepEqual(await readGame(sessionCookie), original);
+	const unchanged = await sql<{
+		state: unknown;
+	}>`select state from retail_tycoon.game where owner_id=${initialOwner.id}`.execute(migration);
+	assert.deepEqual(unchanged.rows[0]?.state, legacy);
 	const replace = { kind: 'replace', saveVersion: version(original) };
 	assert.deepEqual(
 		await (await request(gamePath, { cookie: otherCookie, owner: initialOwner.id })).json(),
