@@ -1,15 +1,22 @@
 'use client';
 
-import { type Game } from '@retail-tycoon/game-core';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type Command, type Game, type Intent, matches } from '@retail-tycoon/game-core';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { accountGame, readGuest } from '@/features/game/session';
+import {
+	accountGame,
+	type ChangeResult,
+	playAccount,
+	playGuest,
+	readGuest,
+} from '@/features/game/session';
 import type en from '@/shared/messages/en';
 import { Button, LinkButton, Progress } from '@/shared/ui';
 
 import styles from './GameWorkspace.module.scss';
 import { Inventory } from './Inventory';
 import { moneyFormatter } from './money';
+import { type Controls, Purchases } from './Trade';
 
 export function GameWorkspace({
 	copy,
@@ -24,7 +31,7 @@ export function GameWorkspace({
 	mode: 'guest' | 'account';
 	locale: string;
 }) {
-	const [section, setSection] = useState<'overview' | 'inventory'>('overview');
+	const [section, setSection] = useState<'overview' | 'inventory' | 'purchases'>('overview');
 	const [game, setGame] = useState<Game | null>();
 	useEffect(() => {
 		function restore(event: PageTransitionEvent) {
@@ -51,6 +58,66 @@ export function GameWorkspace({
 	}, [mode]);
 	const labels = copy.game;
 	const money = moneyFormatter(locale);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<Extract<ChangeResult, { error: string }>['error']>();
+	const [success, setSuccess] = useState<Intent['kind']>();
+	const pending = useRef(false);
+	const last = useRef<Command | null>(null);
+	const controls: Controls = {
+		busy,
+		clear() {
+			setError(undefined);
+			setSuccess(undefined);
+		},
+		feedback: error ? (
+			<div role='alert'>
+				{labels[error]}{' '}
+				{['network', 'changed', 'quote', 'reuse'].includes(error) && (
+					<Button
+						text={labels.reload}
+						onClick={() => {
+							window.location.reload();
+						}}
+					/>
+				)}
+			</div>
+		) : null,
+		submit(intent, done) {
+			if (pending.current || !game) return;
+			pending.current = true;
+			setBusy(true);
+			controls.clear();
+			const cmd = {
+				...intent,
+				gameId: game.id,
+				revision: game.revision,
+				outletId: game.outlet.id,
+				commandId: crypto.randomUUID(),
+			};
+			if (last.current && matches(last.current, { ...cmd, commandId: last.current.commandId }))
+				cmd.commandId = last.current.commandId;
+			last.current = cmd;
+			const request = mode === 'guest' ? Promise.resolve(playGuest(cmd)) : playAccount(cmd);
+			request
+				.then((result) => {
+					if ('error' in result) {
+						setError(result.error);
+						return;
+					}
+					last.current = null;
+					setGame(result.game);
+					setSuccess(intent.kind);
+					done();
+				})
+				.catch(() => {
+					setError('network');
+				})
+				.finally(() => {
+					pending.current = false;
+					setBusy(false);
+				});
+		},
+	};
 	return (
 		<div className={styles.shell}>
 			<header className={styles.header}>
@@ -84,23 +151,30 @@ export function GameWorkspace({
 							aria-label={labels.sections}
 							className={styles.navigation}
 						>
-							<Button
-								text={labels.overview}
-								aria-pressed={section === 'overview'}
-								onClick={() => {
-									setSection('overview');
-								}}
-							/>
-							<Button
-								text={labels.inventory}
-								aria-pressed={section === 'inventory'}
-								onClick={() => {
-									setSection('inventory');
-								}}
-							/>
+							{(['overview', 'purchases', 'inventory'] as const).map((item) => (
+								<Button
+									key={item}
+									text={labels[item]}
+									disabled={busy}
+									aria-pressed={section === item}
+									onClick={() => {
+										controls.clear();
+										setSection(item);
+									}}
+								/>
+							))}
 						</nav>
-						{section === 'inventory' ? (
+						{success && <strong role='status'>{labels[success]}</strong>}
+						{section === 'purchases' ? (
+							<Purchases
+								game={game}
+								copy={labels}
+								locale={locale}
+								controls={controls}
+							/>
+						) : section === 'inventory' ? (
 							<Inventory
+								controls={controls}
 								outlet={game.outlet}
 								copy={labels}
 								locale={locale}

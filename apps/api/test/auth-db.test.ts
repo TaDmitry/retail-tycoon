@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
-import { isGame, version } from '@retail-tycoon/game-core';
+import { type Command, execute, type Game, isGame, version } from '@retail-tycoon/game-core';
 import { sql } from 'kysely';
 import { Pool } from 'pg';
 
@@ -177,8 +177,10 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	};
 	await race(start);
 	const original = await readGame(sessionCookie);
+	const { opening, ...legacyBase } = original;
 	const legacy = {
-		...original,
+		...legacyBase,
+		operations: [],
 		format: 1,
 		stock: [],
 		outlet: { id: 1, type: 'kiosk', tenure: 'rented' },
@@ -208,11 +210,85 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	});
 	assert.deepEqual(await readGame(sessionCookie), original);
 	await race(replace);
-	const next = await readGame(sessionCookie);
+	let next = await readGame(sessionCookie);
 	assert.notEqual(next.id, original.id);
 	assert.equal((await request(gamePath, { cookie: sessionCookie, body: replace })).status, 412);
 	assert.deepEqual(await readGame(sessionCookie), next);
 	assert.deepEqual(await readGame(otherCookie), independent);
+	const post = (body: object) => request(gamePath, { cookie: sessionCookie, body });
+	const intent = (game: Game) => ({
+		gameId: game.id,
+		commandId: randomUUID(),
+		revision: game.revision,
+		outletId: 1,
+	});
+	const buy = {
+		...intent(next),
+		kind: 'buy',
+		lines: [
+			{ productId: 'bread', quantity: 100, unitCents: 100 },
+			{ productId: 'milk', quantity: 10, unitCents: 120 },
+		],
+	} satisfies Command;
+	assert.equal((await request(gamePath, { body: buy })).status, 401);
+	assert.equal((await request(gamePath, { body: buy, cookie: otherCookie })).status, 412);
+	assert.equal((await post({ ...buy, game: next })).status, 400);
+	assert.equal((await post({ ...buy, lines: [{ ...buy.lines[0], unitCents: 1 }] })).status, 422);
+	const ledger = async () =>
+		(
+			await sql<{
+				intent: unknown;
+				result: unknown;
+			}>`select intent,result from retail_tycoon.ledger where owner_id=${initialOwner.id} order by revision`.execute(
+				runtime
+			)
+		).rows;
+	const rollback = async (cmd: Command) => {
+		const before = await readGame(sessionCookie),
+			journal = await ledger();
+		// Make the INSERT wait until statement_timeout after the UPDATE.
+		await migration.transaction().execute(async (trx) => {
+			await sql`lock table retail_tycoon.ledger in share mode`.execute(trx);
+			assert.equal((await post(cmd)).status, 503);
+		});
+		assert.deepEqual(await readGame(sessionCookie), before);
+		assert.deepEqual(await ledger(), journal);
+	};
+	await rollback(buy);
+	const compete = async (cmd: Command) => {
+		const results = await Promise.all([post(cmd), post({ ...cmd, commandId: randomUUID() })]);
+		assert.deepEqual(results.map((r) => r.status).sort(), [201, 412]);
+		const winner = (await ledger()).at(-1)?.intent as Command;
+		const expectedResult = execute(next, winner);
+		assert('game' in expectedResult);
+		next = await readGame(sessionCookie);
+		assert.deepEqual(next, expectedResult.game);
+		assert.deepEqual((await ledger()).at(-1)?.result, expectedResult.effect);
+		assert.deepEqual(await (await post(winner)).json(), { game: next });
+		return winner;
+	};
+	const paid = await compete(buy);
+	assert.equal(next.businessCents, 988800);
+	assert.equal((await post({ ...paid, revision: next.revision })).status, 422);
+	const change = {
+		...intent(next),
+		kind: 'price',
+		productId: 'bread',
+		retailCents: 99,
+	} satisfies Command;
+	await compete(change);
+	assert.equal(next.outlet.stock[0]?.retailCents, 99);
+	assert.deepEqual(await (await post(paid)).json(), { game: next });
+	assert.equal((await ledger()).length, 2);
+	const outage = context.mock.method(Pool.prototype, 'connect', () => {
+		throw new Error('unavailable');
+	});
+	try {
+		assert.equal((await post(paid)).status, 503);
+	} finally {
+		outage.mock.restore();
+	}
+	assert.deepEqual(await readGame(sessionCookie), next);
 	const restarted = await createApplication(
 		createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger),
 		config,
@@ -228,6 +304,10 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		await restarted.close();
 	}
 
+	assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
+	assert.equal((await post(paid)).status, 412);
+	assert.deepEqual(await ledger(), []);
+	assert.deepEqual(await readGame(otherCookie), independent);
 	const wrongPassword = await request('login', { body: { email, password: 'wrong' } });
 	const missingUser = await request('login', {
 		body: { email: randomUUID() + '@example.test', password: 'wrong' },

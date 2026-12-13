@@ -36,16 +36,18 @@ export async function landingContent(mode?: 'guest' | 'account') {
 		),
 		intro: (
 			<>
-				<div
-					aria-hidden='true'
-					className={styles.storefront}
-				>
-					<div className={styles.shop}>
-						<div className={styles.awning} />
-						<div className={styles.window} />
-						<div className={styles.door} />
+				{!mode && (
+					<div
+						aria-hidden='true'
+						className={styles.storefront}
+					>
+						<div className={styles.shop}>
+							<div className={styles.awning} />
+							<div className={styles.window} />
+							<div className={styles.door} />
+						</div>
 					</div>
-				</div>
+				)}
 				<Title className={styles.title}>{copy.title}</Title>
 				{!mode && <p className={styles.description}>{copy.description}</p>}
 			</>

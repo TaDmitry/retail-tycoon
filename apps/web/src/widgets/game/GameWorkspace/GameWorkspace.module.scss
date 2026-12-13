@@ -1,7 +1,7 @@
 .shell {
 	display: flex;
 	flex-direction: column;
-	gap: clamp(2rem, 6vh, 4.5rem);
+	gap: 1.25rem;
 	align-items: center;
 
 	min-block-size: 100dvh;
@@ -31,13 +31,16 @@
 
 .main {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 0.875rem;
 	justify-items: center;
 
 	inline-size: min(100%, 65rem);
 	min-inline-size: 0;
 
+	font-variant-numeric: tabular-nums;
 	text-align: center;
+	overflow-wrap: anywhere;
 }
 
 .metrics {
@@ -131,11 +134,96 @@
 }
 .item dl {
 	display: grid;
-	grid-template-columns: 1fr auto;
+	grid-template-columns: 1fr minmax(0, auto);
 	gap: 0.25rem 0.5rem;
 	margin-block-end: 0;
 }
 .item dd {
 	margin: 0;
 	text-align: end;
+}
+
+.shell button.primary,
+.navigation button[aria-pressed='true'] {
+	color: var(--color-white);
+	background: var(--color-accent);
+	&:hover:not(:disabled) {
+		background: var(--color-text);
+	}
+}
+.item > button {
+	inline-size: 100%;
+	margin-block-start: 0.875rem;
+}
+.orderItem {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(5rem, 0.65fr);
+	gap: 0.375rem 0.75rem;
+	align-items: center;
+
+	padding: 0.875rem;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+
+	background: var(--color-white);
+	small {
+		display: block;
+		color: var(--color-text-muted);
+	}
+	> strong {
+		text-align: end;
+	}
+	&:focus-within {
+		border-color: var(--color-accent);
+	}
+}
+.cart {
+	position: sticky;
+	inset-block-end: 0.5rem;
+
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	align-items: center;
+	justify-content: space-between;
+
+	padding: 0.875rem;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+
+	background: var(--color-accent-muted);
+	box-shadow: var(--shadow-sm);
+	small {
+		flex-basis: 100%;
+	}
+}
+.orderItem input {
+	scroll-margin-block-end: 14rem;
+}
+.shell .modal {
+	display: block;
+	inline-size: min(100%, 26rem);
+	padding: 1.125rem;
+}
+.form {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.75rem;
+
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+.form h2,
+.inventory h2 {
+	margin: 0;
+	font-size: 1.25rem;
+}
+.form [role='alert'] {
+	color: var(--color-status-error);
+}
+
+@media (height <=35rem) {
+	.cart {
+		position: static;
+	}
 }

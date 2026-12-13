@@ -6,13 +6,16 @@ import { Button, Input, Title } from '@/shared/ui';
 
 import styles from './GameWorkspace.module.scss';
 import { moneyFormatter } from './money';
+import { type Controls, PriceEditor } from './Trade';
 
 export function Inventory({
 	outlet,
+	controls,
 	copy,
 	locale,
 }: {
 	outlet: Outlet;
+	controls: Controls;
 	copy: typeof en.home.game;
 	locale: string;
 }) {
@@ -130,6 +133,13 @@ export function Inventory({
 									<dt>{copy.value}</dt>
 									<dd>{money(row.totalCostCents)}</dd>
 								</dl>
+								<PriceEditor
+									controls={controls}
+									copy={copy}
+									product={product}
+									row={row}
+									locale={locale}
+								/>
 							</li>
 						);
 					})}

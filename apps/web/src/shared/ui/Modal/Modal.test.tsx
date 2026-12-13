@@ -31,6 +31,7 @@ describe('Modal', () => {
 			expect(dialog).toHaveFocus();
 		});
 		expect(dialog).toHaveAttribute('aria-modal', 'true');
+		expect(opener).toHaveAttribute('inert');
 		expect(document.body).toHaveStyle({ overflow: 'hidden' });
 
 		await user.tab();
@@ -51,6 +52,7 @@ describe('Modal', () => {
 		unmount();
 
 		expect(document.body).toHaveStyle({ overflow: 'clip' });
+		expect(opener).not.toHaveAttribute('inert');
 		expect(opener).toHaveFocus();
 		opener.remove();
 		document.body.style.overflow = '';

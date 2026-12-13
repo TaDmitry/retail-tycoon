@@ -10,7 +10,7 @@ import {
 	Post,
 	Req,
 } from '@nestjs/common';
-import { createGame, decodeGame } from '@retail-tycoon/game-core';
+import { createGame, decodeGame, isCommand } from '@retail-tycoon/game-core';
 import type { Request } from 'express';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { DATABASE, type Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError } from '../../platform/errors/transport-error.js';
 import { AuthService } from '../auth/auth.service.js';
+import { applyCommand } from './ledger.js';
 
 const command = z.union([
 	z.strictObject({ kind: z.literal('start') }),
@@ -56,6 +57,7 @@ export class GameController {
 	@Post()
 	async save(@Req() request: Request, @Body() body: unknown) {
 		const { id } = await this.owner(request);
+		if (isCommand(body)) return applyCommand(this.db, id, body);
 		const result = command.safeParse(body);
 		if (!result.success) throw new BadRequestException();
 		const action = result.data;
