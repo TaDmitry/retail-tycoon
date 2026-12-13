@@ -9,7 +9,9 @@ const apiPort = 34100;
 const baseURL = 'http://127.0.0.1:' + String(webPort);
 const bridgeSecret = randomBytes(32).toString('hex');
 const webEnv = { WEB_ORIGIN: baseURL, API_PORT: String(apiPort), AUTH_BFF_SECRET: bridgeSecret };
-const databaseURL = parseEnv(readFileSync('../../infra/.env.local', 'utf8')).DATABASE_URL;
+const databaseURL = parseEnv(
+	readFileSync(new URL('../../infra/.env.local', import.meta.url), 'utf8')
+).DATABASE_URL;
 if (!databaseURL) throw new Error('Configure infra/.env.local before running production E2E');
 
 export default defineConfig({

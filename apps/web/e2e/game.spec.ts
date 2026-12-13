@@ -17,7 +17,11 @@ test('guest resumes the same run, cancels reset and retains the save on quota fa
 	});
 	await page.goto('/en');
 	await button(page, 'Play').click();
-	await button(page, 'Play without an account').press('Enter');
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(dialog.getByRole('button', { name: 'Play without an account' })).toBeFocused();
+	await page.keyboard.press('Enter');
 	await expect(day(page)).toBeVisible();
 	await expect(page.getByText('$10,000.00')).toBeVisible();
 	await expect(page.getByText('$0.00')).toBeVisible();
