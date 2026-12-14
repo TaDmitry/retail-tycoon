@@ -23,6 +23,7 @@ await test('applies migrations idempotently, limits runtime privileges and repor
 	assert(recorded.some((row) => row.name === '003_game'));
 	const runtime = createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger);
 	assert(recorded.some((row) => row.name === '004_ledger'));
+	assert(recorded.some((row) => row.name === '005_finance'));
 	const rights = await sql`select has_table_privilege('retail_tycoon.ledger','SELECT') as read,
 has_table_privilege('retail_tycoon.ledger','INSERT') as append,
 has_table_privilege('retail_tycoon.ledger','UPDATE') as edit,

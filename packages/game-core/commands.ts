@@ -1,5 +1,5 @@
 import { catalog } from './catalog.ts';
-import { capital, safe } from './finance.ts';
+import { availableBusiness, capital, safe, withdrawalLimit } from './finance.ts';
 import { isNatural, receiveStock, type Stock } from './inventory.ts';
 import { type DayEffect, type Observation, observe, settle, validReports } from './simulation.ts';
 import { type Game, record, uuid } from './state.ts';
@@ -13,28 +13,34 @@ export interface Line {
 export type Intent =
 	| { kind: 'advance'; day: number }
 	| { kind: 'buy'; lines: Line[] }
-	| { kind: 'price'; productId: string; retailCents: number };
+	| { kind: 'price'; productId: string; retailCents: number }
+	| { kind: 'withdraw'; amountCents: number };
 export type Command = Intent & {
 	gameId: string;
 	commandId: string;
 	revision: number;
-	outletId: number;
+	outletId: number | null;
 };
 export type Effect =
 	| DayEffect
 	| { kind: 'buy'; cashCents: number; stockCents: number; quantity: number }
-	| { kind: 'price'; previousCents: number };
+	| { kind: 'price'; previousCents: number }
+	| { kind: 'withdraw'; amountCents: number };
 export const failures = [
 	'changed',
 	'reuse',
 	'capacity',
 	'funds',
+	'reserve',
+	'withdrawAmount',
+	'withdrawLimit',
 	'product',
 	'quantityError',
 	'quote',
 	'priceError',
 	'overflow',
 	'finished',
+	'bankrupt',
 ] as const;
 export type Failure = (typeof failures)[number];
 export type Outcome = { game: Game; effect: Effect } | { error: Failure };
@@ -51,10 +57,11 @@ export function isCommand(value: unknown): value is Command {
 		!uuid.test(value.commandId) ||
 		!isNatural(value.revision) ||
 		!value.revision ||
-		!isNatural(value.outletId)
+		(value.kind === 'withdraw' ? value.outletId !== null : !isNatural(value.outletId))
 	)
 		return false;
 	const size = Object.keys(value).length;
+	if (value.kind === 'withdraw') return size === 6 && typeof value.amountCents === 'number';
 	if (value.kind === 'advance') return size === 6 && isNatural(value.day) && value.day > 0;
 	if (value.kind === 'buy')
 		return (
@@ -101,6 +108,8 @@ export function quote(game: Game, lines: readonly Line[], historical = false) {
 	}
 	if (quantity > BigInt(freeSpace(game))) return 'capacity';
 	if (total > BigInt(game.businessCents)) return 'funds';
+	if (game.revision >= game.rentFromRevision && total > BigInt(availableBusiness(game)))
+		return 'reserve';
 	return { quantity: safe(quantity), totalCents: safe(total) };
 }
 function purchase(game: Game, lines: Line[], historical: boolean): Outcome {
@@ -148,13 +157,31 @@ function price(game: Game, productId: string, retailCents: number): Outcome {
 	};
 }
 
+function withdraw(game: Game, amountCents: number): Outcome {
+	if (!isNatural(amountCents) || !amountCents) return { error: 'withdrawAmount' };
+	if (amountCents > game.businessCents) return { error: 'funds' };
+	if (amountCents > availableBusiness(game)) return { error: 'reserve' };
+	if (amountCents > withdrawalLimit(game)) return { error: 'withdrawLimit' };
+	return {
+		game: {
+			...game,
+			businessCents: game.businessCents - amountCents,
+			personalCents: safe(BigInt(game.personalCents) + BigInt(amountCents)),
+		},
+		effect: { kind: 'withdraw', amountCents },
+	};
+}
 export function execute(
 	game: Game,
 	cmd: Command,
 	historical: boolean | Observation = false
 ): Outcome {
 	if (game.id !== cmd.gameId || game.revision !== cmd.revision) return { error: 'changed' };
-	if (game.outlet.id !== cmd.outletId) return { error: 'product' };
+	if (cmd.outletId !== (cmd.kind === 'withdraw' ? null : game.outlet.id))
+		return { error: 'product' };
+	if (cmd.kind === 'withdraw' && game.revision < game.rentFromRevision)
+		return { error: 'withdrawLimit' };
+	if (game.status === 'bankrupt') return { error: 'bankrupt' };
 	if (game.status === 'complete') return { error: 'finished' };
 	if (cmd.kind === 'advance' && cmd.day !== game.day) return { error: 'changed' };
 	try {
@@ -163,7 +190,9 @@ export function execute(
 				? settle(game, typeof historical === 'object' ? historical : observe(game))
 				: cmd.kind === 'buy'
 					? purchase(game, cmd.lines, historical === true)
-					: price(game, cmd.productId, cmd.retailCents);
+					: cmd.kind === 'withdraw'
+						? withdraw(game, cmd.amountCents)
+						: price(game, cmd.productId, cmd.retailCents);
 		if ('error' in result) return result;
 		if (cmd.kind === 'advance' && !validReports(result.game.reports)) return { error: 'overflow' };
 		capital(result.game.businessCents, result.game.outlet.stock);

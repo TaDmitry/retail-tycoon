@@ -1,4 +1,5 @@
 import type { Stock } from './inventory.ts';
+import type { Game } from './state.ts';
 
 export function safe(value: bigint) {
 	const number = Number(value);
@@ -15,4 +16,41 @@ export function capital(businessCents: number, stock: readonly Stock[]) {
 export function profit(revenueCents: number, costCents: number, operatingCents = 0) {
 	const grossCents = safe(BigInt(revenueCents) - BigInt(costCents));
 	return { grossCents, netCents: safe(BigInt(grossCents) - BigInt(operatingCents)) };
+}
+
+export const RENT_CENTS = 30_000;
+export const RENT_PERIOD = 30;
+export interface RentTerms {
+	amountCents: number;
+	period: number;
+	firstDay: number;
+	nextDay: number;
+}
+export interface RentPayment {
+	amountCents: number;
+	balanceCents: number;
+	status: 'paid' | 'unpaid';
+}
+export function rentTerms(day: number): RentTerms {
+	const due = Math.ceil(day / RENT_PERIOD) * RENT_PERIOD;
+	return { amountCents: RENT_CENTS, period: RENT_PERIOD, firstDay: due, nextDay: due };
+}
+export function reservedRent(game: Pick<Game, 'outlet' | 'start' | 'status'>) {
+	const { rent } = game.outlet;
+	return game.status === 'active' && rent.nextDay <= game.start.campaignDays ? rent.amountCents : 0;
+}
+export function availableBusiness(game: Game) {
+	return Math.max(0, game.businessCents - reservedRent(game));
+}
+export function withdrawalLimit(game: Game) {
+	if (game.status !== 'active') return 0;
+	const profit = game.reports.reduce(
+		(sum, row) => sum + BigInt(row.netCents ?? row.grossCents),
+		0n
+	);
+	const withdrawn =
+		BigInt(game.personalCents) - BigInt(game.opening?.personalCents ?? game.start.personalCents);
+	const available = BigInt(availableBusiness(game));
+	const earned = profit - withdrawn;
+	return earned <= 0n ? 0 : Number(earned > available ? available : earned);
 }

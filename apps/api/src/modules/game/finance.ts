@@ -1,0 +1,157 @@
+import { HttpException } from '@nestjs/common';
+import {
+	addDifference,
+	contributionFields,
+	currentFinances,
+	type FinanceFilter,
+	type FinanceView,
+	finishTotals,
+	type JournalCommand,
+	operationRows,
+	pageSize,
+	reconcile,
+	searchTerms,
+	sumOperations,
+	version,
+} from '@retail-tycoon/game-core';
+import { sql } from 'kysely';
+
+import type { Database } from '../../platform/database/database.js';
+import { DatabaseUnavailableError } from '../../platform/errors/transport-error.js';
+import { readSaved } from './ledger.js';
+
+export async function readFinance(
+	db: Database,
+	owner: string,
+	expected: string,
+	filter: FinanceFilter
+): Promise<FinanceView> {
+	try {
+		return await db
+			.transaction()
+			.setIsolationLevel('repeatable read')
+			.setAccessMode('read only')
+			.execute(async (trx) => {
+				const game = await readSaved(trx, owner, false);
+				if (!game || version(game) !== expected) throw new HttpException('Saved game changed', 412);
+				const source = sql`from retail_tycoon.ledger where owner_id = ${owner} and game_id = ${game.id}`;
+				const auditRows = await sql<JournalCommand>`
+					select command_id as "commandId", revision, day, outlet_id as "outletId", kind, intent, result
+					${source} order by revision
+				`.execute(trx);
+				const replay = reconcile(game, auditRows.rows);
+				const { term, products, types } = searchTerms(filter.query);
+				const scope =
+					filter.scope === 'all'
+						? sql`true`
+						: filter.scope === 'business'
+							? sql`outlet_id is null`
+							: sql`outlet_id = ${filter.scope}`;
+				const type = filter.type === 'all' ? sql`true` : sql`type = ${filter.type}`;
+				const search = term
+					? sql`(strpos(id, ${term}) > 0 or type = any(${types}::text[])
+					or product_id = any(${products}::text[]))`
+					: sql`true`;
+				const order =
+					filter.order === 'oldest'
+						? sql`revision asc, ordinal asc`
+						: sql`revision desc, ordinal desc`;
+				const {
+					rows: [result],
+				} = await sql<
+					Pick<FinanceView, 'count' | 'operations'> & {
+						total: Parameters<typeof finishTotals>[0];
+						period: Parameters<typeof finishTotals>[0];
+						filtered: Parameters<typeof finishTotals>[0];
+					}
+				>`
+with ledger as materialized (select revision, command_id, day, outlet_id, kind, intent, result ${source}),
+effects as (
+	select l.*, item.*
+	from ledger l cross join lateral (
+		select 'buy'::text as type, idx as ordinal, line->>'productId' as product_id,
+			(line->>'quantity')::integer as quantity, (line->>'unitCents')::numeric as unit_cents,
+			null::numeric as previous_cents, (line->>'quantity')::integer as inventory_quantity,
+			(line->>'quantity')::numeric * (line->>'unitCents')::numeric as inventory_cents,
+			null::numeric as required_cents, null::numeric as balance_cents,
+			0::numeric as revenue, 0::numeric as "costOfGoods", 0::numeric as operating,
+			0::numeric as inflow, (line->>'quantity')::numeric * (line->>'unitCents')::numeric as outflow,
+			(line->>'quantity')::numeric * (line->>'unitCents')::numeric as purchased,
+			0::numeric as rent, 0::numeric as withdrawn, 0::numeric as purchases
+		from jsonb_array_elements(case when kind = 'buy' then intent->'lines' else '[]'::jsonb end)
+			with ordinality as lines(line, idx)
+		union all
+		select 'sale', idx, line->>0, (line->>2)::integer, (line->>3)::numeric, null,
+			-(line->>2)::integer, -(line->>4)::numeric, null, null,
+			(line->>2)::numeric * (line->>3)::numeric, (line->>4)::numeric, 0,
+			(line->>2)::numeric * (line->>3)::numeric, 0, 0, 0, 0, 0
+		from jsonb_array_elements(case when kind = 'advance' then result->'lines' else '[]'::jsonb end)
+			with ordinality as lines(line, idx)
+		where (line->>2)::integer > 0
+		union all
+		select 'price', 1, intent->>'productId', null, (intent->>'retailCents')::numeric,
+			(result->>'previousCents')::numeric, null, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0
+		where kind = 'price'
+		union all
+		select 'withdraw', 1, null, null, null, null, null, null, null, null, 0, 0, 0, 0,
+			(result->>'amountCents')::numeric, 0, 0, (result->>'amountCents')::numeric, 0
+		where kind = 'withdraw'
+		union all
+		select case when result #>> '{report,rent,status}' = 'paid' then 'rent' else 'unpaid' end,
+			jsonb_array_length(result->'lines') + 1, null, null, null, null, null, null,
+			(result #>> '{report,rent,amountCents}')::numeric, (result #>> '{report,rent,balanceCents}')::numeric,
+			0, 0, (result #>> '{report,operatingCents}')::numeric, 0,
+			(result #>> '{report,operatingCents}')::numeric, 0, (result #>> '{report,operatingCents}')::numeric, 0, 0
+		where kind = 'advance' and result->'report' ? 'rent'
+		union all
+		select 'advance', jsonb_array_length(result->'lines') + 2, null, null, null, null, null, null,
+			null, null, 0, 0, 0, 0, 0, 0, 0, 0, (result #>> '{report,purchases}')::numeric
+		where kind = 'advance'
+	) item
+), journal as (
+	select *, command_id::text || ':' || ordinal::text as id from effects
+), period as (
+	select * from journal where day between ${filter.from} and ${filter.to} and ${scope}
+), filtered as (
+	select * from period where ${type} and ${search}
+), page as (
+	select revision, ordinal, jsonb_strip_nulls(jsonb_build_object(
+		'id', id, 'commandId', command_id, 'day', day, 'revision', revision, 'order', ordinal,
+		'type', type, 'productId', product_id, 'quantity', quantity, 'unitCents', unit_cents,
+		'previousCents', previous_cents, 'inventoryQuantity', inventory_quantity, 'inventoryCents', inventory_cents,
+		'requiredCents', required_cents, 'balanceCents', balance_cents,
+		'revenue', revenue, 'costOfGoods', "costOfGoods", 'operating', operating, 'inflow', inflow,
+		'outflow', outflow, 'purchased', purchased, 'rent', rent, 'withdrawn', withdrawn, 'purchases', purchases
+	)) || jsonb_build_object('outletId', outlet_id) as operation
+	from filtered order by ${order} limit ${pageSize} offset ${(filter.page - 1) * pageSize}
+)
+select (select ${aggregate} from journal) as total,
+	(select ${aggregate} from period) as period,
+	(select ${aggregate} from filtered) as filtered,
+	(select count(*)::integer from filtered) as count,
+	(select coalesce(jsonb_agg(operation order by ${order}), '[]'::jsonb) from page) as operations
+				`.execute(trx);
+				if (!result) throw new Error('Missing finance result');
+				const recomputed = sumOperations(replay.commands.flatMap(operationRows));
+				for (const field of contributionFields) {
+					addDifference(replay.audit, field, recomputed[field], result.total[field]);
+				}
+				return {
+					version: expected,
+					current: currentFinances(game),
+					audit: replay.audit,
+					total: finishTotals(result.total),
+					period: finishTotals(result.period),
+					filtered: finishTotals(result.filtered),
+					count: result.count,
+					operations: result.operations,
+				};
+			});
+	} catch (cause) {
+		if (cause instanceof HttpException) throw cause;
+		throw new DatabaseUnavailableError('Cannot read finances', { cause });
+	}
+}
+const aggregate = sql`jsonb_build_object(${sql.join(
+	contributionFields.map((field) => sql`${field}::text, coalesce(sum(${sql.ref(field)}), 0)::text`)
+)})`;

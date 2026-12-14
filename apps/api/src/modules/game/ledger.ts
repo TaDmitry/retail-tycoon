@@ -4,14 +4,15 @@ import { sql } from 'kysely';
 import type { Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError, GameRejection } from '../../platform/errors/transport-error.js';
 
-export async function readSaved(db: Database, owner: string) {
+export async function readSaved(db: Database, owner: string, verify = true) {
 	const { rows } = await sql<{ state: unknown; reports: unknown }>`
  select state, (select coalesce(jsonb_agg(result->'report' order by revision),'[]'::jsonb)
  from retail_tycoon.ledger where owner_id=g.owner_id and game_id=(g.state->>'id')::uuid and kind='advance') as reports
  from retail_tycoon.game g where owner_id=${owner}`.execute(db);
 	const row = rows[0];
 	if (!row) return null;
-	const game = hydrate(row.state, row.reports);
+	const game =
+		hydrate(row.state, row.reports, verify) ?? (!verify ? hydrate(row.state, [], false) : null);
 	if (!game) throw new Error('Invalid saved game');
 	return game;
 }

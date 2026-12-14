@@ -6,10 +6,14 @@ import {
 	execute,
 	type Failure,
 	failures,
+	type FinanceFilter,
+	type FinanceView,
 	FORMAT,
 	type Game,
+	inspectGuest,
 	isCommand,
 	isGame,
+	localFinance,
 	matches,
 	pack,
 	record,
@@ -31,13 +35,14 @@ export function readGuest(): GuestSlot {
 	if (raw === null) return { kind: 'empty', raw };
 	try {
 		const game: unknown = JSON.parse(raw);
-		const current = decodeGuest(game);
+		const current = inspectGuest(game);
 		if (current) return { kind: 'saved', game: current.game, raw };
 		if (
 			typeof game === 'object' &&
 			game !== null &&
 			'format' in game &&
 			game.format !== FORMAT &&
+			game.format !== 3 &&
 			game.format !== 2 &&
 			game.format !== 1
 		)
@@ -84,7 +89,7 @@ export async function accountGame(
 	if (typeof data === 'object' && data !== null && 'game' in data) {
 		if (!action && data.game === null) return null;
 		if (
-			isGame(data.game) &&
+			isGame(data.game, false) &&
 			(action?.kind !== 'continue' || action.saveVersion === version(data.game))
 		)
 			return data.game;
@@ -149,4 +154,30 @@ export async function playAccount(cmd: Command): Promise<ChangeResult> {
 		/* A retry must reuse the same command if the response was lost. */
 	}
 	return { error: 'network' };
+}
+
+export async function readFinance(
+	mode: 'guest' | 'account',
+	game: Game,
+	filter: FinanceFilter,
+	signal: AbortSignal
+): Promise<FinanceView> {
+	const expected = version(game);
+	if (mode === 'guest') {
+		const raw = sessionStorage.getItem(key);
+		const saved = raw ? inspectGuest(JSON.parse(raw)) : null;
+		if (!saved || version(saved.game) !== expected) throw new Error('Finance unavailable');
+		return localFinance(saved.game, saved.commands, saved.audit, filter);
+	}
+	const params = new URLSearchParams();
+	params.set('version', expected);
+	for (const [key, value] of Object.entries(filter)) params.set(key, String(value));
+	const response = await fetch('/api/v1/game/finance?' + params.toString(), {
+		signal,
+		cache: 'no-store',
+	});
+	if (!response.ok) throw new Error(response.status === 412 ? 'changed' : 'Finance unavailable');
+	const data = (await response.json()) as FinanceView;
+	if (data.version !== expected) throw new Error('changed');
+	return data;
 }

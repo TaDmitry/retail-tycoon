@@ -67,14 +67,20 @@ it('buys at verified prices and rejects the entire basket on any error', () => {
 	expect(game.outlet.stock[0]?.quantity).toBe(0);
 });
 it('restores a v2 opening, accumulates actual costs and checks the immutable guest ledger', () => {
-	const { reports, opening, ...legacy } = start();
-	legacy.outlet.stock[0] = {
+	const {
+		reports,
+		opening,
+		rentFromRevision,
+		outlet: { rent, ...outlet },
+		...legacy
+	} = start();
+	outlet.stock[0] = {
 		productId: 'bread',
 		quantity: 50,
 		totalCostCents: 4000,
 		retailCents: 134,
 	};
-	const v2 = { ...legacy, format: 2, revision: 11, businessCents: 996000, operations: [] };
+	const v2 = { ...legacy, outlet, format: 2, revision: 11, businessCents: 996000, operations: [] };
 	const game = decodeGame(v2);
 	if (!game) throw Error('Expected v2');
 	expect(game).toMatchObject({
@@ -196,7 +202,8 @@ it('preserves capital and complete replay across all 365 days, including multi-i
 		if ('error' in result) throw Error(result.error);
 		entries.push(pack(cmd, result.effect));
 		game = result.game;
-		if (result.effect.kind === 'advance') earned += result.effect.report.grossCents;
+		if (result.effect.kind === 'advance')
+			earned += result.effect.report.netCents ?? result.effect.report.grossCents;
 		expect(capital(game.businessCents, game.outlet.stock)).toBe(1000000 + earned);
 	};
 	for (let day = 1; day <= 365; day++) {

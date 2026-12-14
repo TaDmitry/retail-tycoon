@@ -95,7 +95,7 @@ test('retains invalid and incompatible saves until confirmed and handles blocked
 	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('damaged');
 	expect(await stored(page)).toBe('{');
 	await page.evaluate(() => {
-		sessionStorage.setItem('retail.guest', '{"format":4}');
+		sessionStorage.setItem('retail.guest', '{"format":5}');
 	});
 	await button(page, 'Try again').click();
 	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Unsupported');
