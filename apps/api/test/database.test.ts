@@ -22,6 +22,19 @@ await test('applies migrations idempotently, limits runtime privileges and repor
 
 	assert(recorded.some((row) => row.name === '003_game'));
 	const runtime = createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger);
+	assert(recorded.some((row) => row.name === '004_ledger'));
+	const rights = await sql`select has_table_privilege('retail_tycoon.ledger','SELECT') as read,
+has_table_privilege('retail_tycoon.ledger','INSERT') as append,
+has_table_privilege('retail_tycoon.ledger','UPDATE') as edit,
+has_table_privilege('retail_tycoon.ledger','DELETE') as remove,
+has_table_privilege('retail_tycoon.ledger','TRUNCATE') as truncate`.execute(runtime);
+	assert.deepEqual(rights.rows[0], {
+		read: true,
+		append: true,
+		edit: false,
+		remove: false,
+		truncate: false,
+	});
 	const grants =
 		await sql`select has_table_privilege('retail_tycoon.game','DELETE') as remove,has_column_privilege('retail_tycoon.game','owner_id','UPDATE') as transfer`.execute(
 			runtime

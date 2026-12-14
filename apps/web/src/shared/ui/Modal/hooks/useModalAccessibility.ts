@@ -60,10 +60,13 @@ export function useModalAccessibility({
 		document.body.style.overflow = 'hidden';
 
 		const overlay = contentRef.current?.parentElement;
-		const siblings = Array.from(overlay?.parentElement?.children ?? []).filter(
-			(element): element is HTMLElement =>
-				element instanceof HTMLElement && element !== overlay && !element.hasAttribute('inert')
-		);
+		const siblings: HTMLElement[] = [];
+		for (let node = overlay; node && node !== document.body; node = node.parentElement) {
+			for (const element of Array.from(node.parentElement?.children ?? [])) {
+				if (element instanceof HTMLElement && element !== node && !element.hasAttribute('inert'))
+					siblings.push(element);
+			}
+		}
 		for (const sibling of siblings) sibling.setAttribute('inert', '');
 
 		return () => {

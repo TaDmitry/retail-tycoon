@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { expect, type Page, test } from '@playwright/test';
-import { isGame } from '@retail-tycoon/game-core';
+import { decodeGuest, isGame } from '@retail-tycoon/game-core';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const stored = (page: Page) => page.evaluate(() => sessionStorage.getItem('retail.guest'));
@@ -41,7 +41,7 @@ test('guest resumes the same run, cancels reset and retains the save on quota fa
 	await expect(inventory.getByRole('listitem')).toHaveCount(2);
 	await expect(day(page)).toBeVisible();
 	const first = await stored(page);
-	expect(isGame(JSON.parse(first ?? 'null'))).toBe(true);
+	expect(isGame(decodeGuest(JSON.parse(first ?? 'null'))?.game)).toBe(true);
 	await page.reload();
 	await expect(day(page)).toBeVisible();
 	await home(page);
@@ -95,7 +95,7 @@ test('retains invalid and incompatible saves until confirmed and handles blocked
 	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('damaged');
 	expect(await stored(page)).toBe('{');
 	await page.evaluate(() => {
-		sessionStorage.setItem('retail.guest', '{"format":3}');
+		sessionStorage.setItem('retail.guest', '{"format":4}');
 	});
 	await button(page, 'Try again').click();
 	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Unsupported');

@@ -1,9 +1,18 @@
 import {
+	type Command,
 	createGame,
-	decodeGame,
+	decodeGuest,
+	encodeGuest,
+	execute,
+	type Failure,
+	failures,
 	FORMAT,
 	type Game,
+	isCommand,
 	isGame,
+	matches,
+	pack,
+	record,
 	version,
 } from '@retail-tycoon/game-core';
 
@@ -22,13 +31,14 @@ export function readGuest(): GuestSlot {
 	if (raw === null) return { kind: 'empty', raw };
 	try {
 		const game: unknown = JSON.parse(raw);
-		const current = decodeGame(game);
-		if (current) return { kind: 'saved', game: current, raw };
+		const current = decodeGuest(game);
+		if (current) return { kind: 'saved', game: current.game, raw };
 		if (
 			typeof game === 'object' &&
 			game !== null &&
 			'format' in game &&
 			game.format !== FORMAT &&
+			game.format !== 2 &&
 			game.format !== 1
 		)
 			return { kind: 'incompatible', raw };
@@ -43,7 +53,7 @@ export function startGuest(expected: string | null) {
 	if (slot.raw !== expected) return 'changed';
 	try {
 		const game = createGame(crypto.randomUUID(), crypto.randomUUID());
-		sessionStorage.setItem(key, JSON.stringify(game));
+		sessionStorage.setItem(key, encodeGuest(game, []));
 		return 'ok';
 	} catch (error) {
 		return error instanceof DOMException && error.name === 'QuotaExceededError'
@@ -80,4 +90,63 @@ export async function accountGame(
 			return data.game;
 	}
 	throw new Error('Unexpected game state');
+}
+
+export type ChangeResult =
+	{ game: Game } | { error: Failure | 'blocked' | 'quota' | 'expired' | 'network' | 'invalid' };
+export function playGuest(cmd: Command): ChangeResult {
+	try {
+		if (!isCommand(cmd)) return { error: 'invalid' };
+		const raw = sessionStorage.getItem(key);
+		if (!raw) return { error: 'changed' };
+		const saved = decodeGuest(JSON.parse(raw), cmd.commandId);
+		if (!saved) return { error: 'invalid' };
+		if (saved.game.id !== cmd.gameId) return { error: 'changed' };
+		if (saved.prior) return matches(saved.prior, cmd) ? { game: saved.game } : { error: 'reuse' };
+		const result = execute(saved.game, cmd);
+		if ('error' in result) return result;
+		saved.entries.push(pack(cmd, result.effect));
+		const next = encodeGuest(result.game, saved.entries);
+		if (sessionStorage.getItem(key) !== raw) return { error: 'changed' };
+		sessionStorage.setItem(key, next);
+		return { game: result.game };
+	} catch (error) {
+		return {
+			error:
+				error instanceof SyntaxError
+					? 'invalid'
+					: error instanceof DOMException && error.name === 'QuotaExceededError'
+						? 'quota'
+						: 'blocked',
+		};
+	}
+}
+export async function playAccount(cmd: Command): Promise<ChangeResult> {
+	try {
+		const response = await fetch('/api/v1/game', {
+			method: 'POST',
+			cache: 'no-store',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(cmd),
+		});
+		if (response.status === 401) return { error: 'expired' };
+		if (response.status === 412) return { error: 'changed' };
+		const data: unknown = await response.json();
+		if (record(data)) {
+			if (response.status === 422) {
+				const failure = failures.find((item) => item === data.code);
+				if (failure) return { error: failure };
+			}
+			if (
+				response.ok &&
+				isGame(data.game) &&
+				data.game.id === cmd.gameId &&
+				data.game.revision > cmd.revision
+			)
+				return { game: data.game };
+		}
+	} catch {
+		/* A retry must reuse the same command if the response was lost. */
+	}
+	return { error: 'network' };
 }

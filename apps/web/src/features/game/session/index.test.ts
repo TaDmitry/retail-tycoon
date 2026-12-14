@@ -5,6 +5,7 @@ import {
 	createGame,
 	createOutlet,
 	decodeGame,
+	encodeGuest,
 	isGame,
 	issueStock,
 	receiveStock,
@@ -20,7 +21,7 @@ it('allows only the common starting position, rejects extra keys and stale guest
 		start: { campaignDays: 365 },
 		businessCents: 1000000,
 		personalCents: 0,
-		operations: [],
+		opening: null,
 		outlet: { type: 'kiosk', tenure: 'rented' },
 	});
 	expect(isGame(game)).toBe(true);
@@ -32,10 +33,10 @@ it('allows only the common starting position, rejects extra keys and stale guest
 		{ operations: [1] },
 		{ id: 'bad' },
 		{ start: {} },
-		{ format: 3 },
+		{ format: 4 },
 	])
 		expect(isGame({ ...game, ...patch })).toBe(false);
-	sessionStorage.setItem('retail.guest', JSON.stringify(game));
+	sessionStorage.setItem('retail.guest', encodeGuest(game, []));
 	expect(startGuest(null)).toBe('changed');
 	expect(readGuest()).toMatchObject({ kind: 'saved', game });
 	sessionStorage.removeItem('retail.guest');
@@ -103,8 +104,10 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 	const id = crypto.randomUUID(),
 		seed = crypto.randomUUID();
 	const current = createGame(id, seed);
+	const { reports, opening, ...legacyBase } = current;
 	const legacy = {
-		...current,
+		...legacyBase,
+		operations: [],
 		format: 1,
 		stock: [],
 		outlet: { id: 1, type: 'kiosk', tenure: 'rented' },

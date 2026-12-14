@@ -1,0 +1,52 @@
+import { type Command, execute, hydrate, matches, snapshot } from '@retail-tycoon/game-core';
+import { sql } from 'kysely';
+
+import type { Database } from '../../platform/database/database.js';
+import { DatabaseUnavailableError, GameRejection } from '../../platform/errors/transport-error.js';
+
+export async function readSaved(db: Database, owner: string) {
+	const { rows } = await sql<{ state: unknown; reports: unknown }>`
+ select state, (select coalesce(jsonb_agg(result->'report' order by revision),'[]'::jsonb)
+ from retail_tycoon.ledger where owner_id=g.owner_id and game_id=(g.state->>'id')::uuid and kind='advance') as reports
+ from retail_tycoon.game g where owner_id=${owner}`.execute(db);
+	const row = rows[0];
+	if (!row) return null;
+	const game = hydrate(row.state, row.reports);
+	if (!game) throw new Error('Invalid saved game');
+	return game;
+}
+
+export async function applyCommand(db: Database, owner: string, cmd: Command) {
+	try {
+		return await db.transaction().execute(async (trx) => {
+			// Read reports in a fresh statement after waiting for any competing writer.
+			const locked =
+				await sql`select owner_id from retail_tycoon.game where owner_id=${owner} for update`.execute(
+					trx
+				);
+			if (!locked.rows.length) throw new GameRejection('changed');
+			const game = await readSaved(trx, owner);
+			if (game?.id !== cmd.gameId) throw new GameRejection('changed');
+			const previous = await sql<{ intent: unknown }>`select intent from retail_tycoon.ledger
+ where owner_id=${owner} and game_id=${game.id} and command_id=${cmd.commandId}`.execute(trx);
+			if (previous.rows[0]) {
+				if (!matches(previous.rows[0].intent, cmd)) throw new GameRejection('reuse');
+				return { game };
+			}
+			const outcome = execute(game, cmd);
+			if ('error' in outcome) throw new GameRejection(outcome.error);
+			const next = outcome.game;
+			await sql`update retail_tycoon.game set state=${JSON.stringify(snapshot(next))}::jsonb where owner_id=${owner}`.execute(
+				trx
+			);
+			await sql`insert into retail_tycoon.ledger(owner_id,game_id,revision,command_id,day,outlet_id,kind,intent,result)
+ values(${owner},${game.id},${next.revision},${cmd.commandId},${game.day},${cmd.outletId},${cmd.kind},${JSON.stringify(cmd)}::jsonb,${JSON.stringify(outcome.effect)}::jsonb)`.execute(
+				trx
+			);
+			return { game: next };
+		});
+	} catch (cause) {
+		if (cause instanceof GameRejection) throw cause;
+		throw new DatabaseUnavailableError('Cannot apply command', { cause });
+	}
+}
