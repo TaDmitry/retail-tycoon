@@ -196,6 +196,7 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 	for (const [index, raw] of history.entries()) {
 		const seq = String(index + 1);
 		try {
+			const beforeComparison = differences.length;
 			if (rebuilt.revision === saved.rentFromRevision) {
 				compare('rentOpeningDay', rentTerms(rebuilt.day).firstDay, saved.outlet.rent.firstDay);
 			}
@@ -234,14 +235,13 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 				break;
 			}
 			const packed = pack(intent, result.effect);
-			const beforeComparison = differences.length;
 			correction(
 				compare,
 				compact ? packed : result.effect,
 				compact ? raw : row.result,
 				'operation.' + seq
 			);
-			if (compact && differences.length !== beforeComparison) break;
+			if (differences.length !== beforeComparison) break;
 			entries.push(packed);
 			commands.push({
 				commandId: intent.commandId,

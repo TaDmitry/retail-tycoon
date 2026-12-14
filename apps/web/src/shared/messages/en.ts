@@ -88,6 +88,8 @@ export default {
 				balanced: 'Cash, inventory and history agree.',
 				limited:
 					'Verified from the recorded opening balance. Earlier movements cannot be verified.',
+				unconfirmedResults:
+					'Financial totals are withheld. The journal shows the entries that could be verified.',
 				mismatch: 'Differences found in the full run.',
 				auditScope: 'Reconciliation covers the whole run.',
 				opening: 'Opening revision',
@@ -155,6 +157,8 @@ export default {
 			buy: 'Order received. Inventory updated.',
 			price: 'Price saved.',
 			busy: 'Saving…',
+			inconsistent:
+				'The save and journal disagree. Check Finances for details or start a new run from the home page.',
 			reuse: 'Command already used. Reload the game.',
 			funds: 'Not enough money for this order.',
 			capacity: 'Not enough space. Reduce the order.',

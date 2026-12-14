@@ -29,6 +29,7 @@ export type Effect =
 export const failures = [
 	'changed',
 	'reuse',
+	'inconsistent',
 	'capacity',
 	'funds',
 	'reserve',

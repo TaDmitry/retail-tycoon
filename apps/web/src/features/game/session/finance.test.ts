@@ -105,9 +105,9 @@ it('keeps a withdrawal out of profit, stock and outlet filters', () => {
 	const save = decodeGuest(runState.encode());
 	if (!save) throw Error('Invalid save');
 	const view = localFinance(save.game, save.commands, save.audit, { ...defaultFilter, scope: 1 });
-	expect(view.total.net).toBe(String(before.reports[0]?.grossCents));
-	expect(view.total.withdrawn).toBe(String(limit));
-	expect(view.period.withdrawn).toBe('0');
+	expect(view.total?.net).toBe(String(before.reports[0]?.grossCents));
+	expect(view.total?.withdrawn).toBe(String(limit));
+	expect(view.period?.withdrawn).toBe('0');
 	expect(view.operations.some((row) => row.type === 'withdraw')).toBe(false);
 	const synthetic = {
 		...before,
@@ -164,8 +164,8 @@ it('preserves sales on the bankruptcy day and leaves the failed payment outside 
 	if (!saved) throw Error('Invalid terminal game');
 	expect(saved.audit.status).toBe('limited');
 	const view = localFinance(saved.game, saved.commands, saved.audit, defaultFilter);
-	expect(view.total.rent).toBe('0');
-	expect(view.total.outflow).toBe('0');
+	expect(view.total?.rent).toBe('0');
+	expect(view.total?.outflow).toBe('0');
 
 	const saleCycle = run(converted.game);
 	saleCycle.advanceTo(30);

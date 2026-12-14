@@ -199,12 +199,30 @@ for (const mode of ['guest', 'account'] as const) {
 			await expect(page.getByText('Деньги, запасы и история согласованы.')).toBeVisible();
 			await fits(page);
 			const saved = await game.refresh();
-			await game.replaceSnapshot({ ...snapshot(saved), businessCents: saved.businessCents + 1 });
+			await game.replaceSnapshot({
+				...snapshot(saved),
+				outlet: {
+					...saved.outlet,
+					stock: saved.outlet.stock.map((row) =>
+						row.productId === 'bread' ? { ...row, retailCents: row.retailCents + 1 } : row
+					),
+				},
+			});
 			await page.reload();
+			await button(page, 'Следующий день').click();
+			await expect(page.getByRole('main').getByRole('alert')).toContainText(
+				'Сохранение расходится с журналом.'
+			);
 			await button(page, 'Финансы').press('Enter');
 			await expect(page.getByText('В прохождении обнаружены расхождения.')).toBeVisible();
 			await expect(page.getByText('Фактически', { exact: true })).toBeVisible();
 			await expect(page.getByText('Разница', { exact: true })).toBeVisible();
+			await expect(page.getByRole('main').getByRole('alert')).toContainText(
+				'Финансовые итоги скрыты.'
+			);
+			await expect(page.getByText('Текущие деньги и запасы', { exact: true })).toHaveCount(0);
+			await expect(page.getByText('Итоги за всё прохождение', { exact: true })).toHaveCount(0);
+			await expect(page.locator('summary').filter({ hasText: 'Оплата аренды' })).toBeVisible();
 		}
 	);
 }

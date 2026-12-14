@@ -6,7 +6,7 @@ import {
 	type FinanceFilter,
 	type FinanceView,
 	finishTotals,
-	type JournalCommand,
+	localFinance,
 	operationRows,
 	pageSize,
 	reconcile,
@@ -18,7 +18,7 @@ import { sql } from 'kysely';
 
 import type { Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError } from '../../platform/errors/transport-error.js';
-import { readSaved } from './ledger.js';
+import { readJournal, readSaved } from './ledger.js';
 
 export async function readFinance(
 	db: Database,
@@ -32,14 +32,12 @@ export async function readFinance(
 			.setIsolationLevel('repeatable read')
 			.setAccessMode('read only')
 			.execute(async (trx) => {
-				const game = await readSaved(trx, owner, false);
+				const game = await readSaved(trx, owner);
 				if (!game || version(game) !== expected) throw new HttpException('Saved game changed', 412);
+				const replay = reconcile(game, await readJournal(trx, owner, game.id));
+				if (replay.audit.status === 'mismatch')
+					return localFinance(game, replay.commands, replay.audit, filter);
 				const source = sql`from retail_tycoon.ledger where owner_id = ${owner} and game_id = ${game.id}`;
-				const auditRows = await sql<JournalCommand>`
-					select command_id as "commandId", revision, day, outlet_id as "outletId", kind, intent, result
-					${source} order by revision
-				`.execute(trx);
-				const replay = reconcile(game, auditRows.rows);
 				const { term, products, types } = searchTerms(filter.query);
 				const scope =
 					filter.scope === 'all'
@@ -136,6 +134,8 @@ select (select ${aggregate} from journal) as total,
 				for (const field of contributionFields) {
 					addDifference(replay.audit, field, recomputed[field], result.total[field]);
 				}
+				if (replay.audit.differences.length)
+					return localFinance(game, replay.commands, replay.audit, filter);
 				return {
 					version: expected,
 					current: currentFinances(game),

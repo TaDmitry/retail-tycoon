@@ -80,10 +80,10 @@ export const defaultFilter: FinanceFilter = {
 };
 export interface FinanceView {
 	version: string;
-	current: ReturnType<typeof currentFinances>;
-	total: FinanceTotals;
-	period: FinanceTotals;
-	filtered: FinanceTotals;
+	current: ReturnType<typeof currentFinances> | null;
+	total: FinanceTotals | null;
+	period: FinanceTotals | null;
+	filtered: FinanceTotals | null;
 	count: number;
 	operations: Operation[];
 	audit: Reconciliation;
@@ -249,12 +249,13 @@ export function localFinance(
 	);
 	if (filter.order === 'newest') filtered.reverse();
 	const offset = (filter.page - 1) * pageSize;
+	const verified = audit.status === 'balanced' || audit.status === 'limited';
 	return {
 		version: game.id + ':' + String(game.revision),
-		current: currentFinances(game),
-		total: sumOperations(ops),
-		period: sumOperations(period),
-		filtered: sumOperations(filtered),
+		current: verified ? currentFinances(game) : null,
+		total: verified ? sumOperations(ops) : null,
+		period: verified ? sumOperations(period) : null,
+		filtered: verified ? sumOperations(filtered) : null,
 		count: filtered.length,
 		operations: filtered.slice(offset, offset + pageSize),
 		audit,

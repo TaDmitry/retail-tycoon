@@ -57,7 +57,7 @@ export class GameController {
 	async load(@Req() request: Request) {
 		const { id } = await this.owner(request);
 		try {
-			return { game: await readSaved(this.db, id, false) };
+			return { game: await readSaved(this.db, id) };
 		} catch (cause) {
 			throw new DatabaseUnavailableError('Cannot load game', { cause });
 		}

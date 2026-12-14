@@ -1,7 +1,6 @@
 import {
 	type Command,
 	createGame,
-	decodeGuest,
 	encodeGuest,
 	execute,
 	type Failure,
@@ -104,9 +103,10 @@ export function playGuest(cmd: Command): ChangeResult {
 		if (!isCommand(cmd)) return { error: 'invalid' };
 		const raw = sessionStorage.getItem(key);
 		if (!raw) return { error: 'changed' };
-		const saved = decodeGuest(JSON.parse(raw), cmd.commandId);
+		const saved = inspectGuest(JSON.parse(raw), cmd.commandId);
 		if (!saved) return { error: 'invalid' };
 		if (saved.game.id !== cmd.gameId) return { error: 'changed' };
+		if (saved.audit.status === 'mismatch') return { error: 'inconsistent' };
 		if (saved.prior) return matches(saved.prior, cmd) ? { game: saved.game } : { error: 'reuse' };
 		const result = execute(saved.game, cmd);
 		if ('error' in result) return result;

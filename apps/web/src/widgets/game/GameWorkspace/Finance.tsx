@@ -78,13 +78,11 @@ function Withdrawal({
 	copy,
 	locale,
 	controls,
-	verified,
 }: {
 	game: Game;
 	copy: Labels;
 	locale: string;
 	controls: Controls;
-	verified: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	const [amount, setAmount] = useState('');
@@ -120,7 +118,7 @@ function Withdrawal({
 			</p>
 			<Button
 				text={text.withdraw}
-				disabled={controls.busy || !verified || !limit}
+				disabled={controls.busy || !limit}
 				onClick={() => {
 					controls.clear();
 					setOpen(true);
@@ -238,7 +236,7 @@ export function Finance({
 	}, [filter, game, gameVersion, mode, request]);
 	const status = result?.version === gameVersion && result.filter === filter ? result : undefined;
 	const view = status?.view;
-	const current = currentFinances(game);
+	const current = view?.current;
 	const text = copy.finance;
 	const money = moneyFormatter(locale);
 	const language = locale === 'ru' ? 'ru' : 'en';
@@ -249,21 +247,26 @@ export function Finance({
 			className={styles.inventory}
 		>
 			<h2 id='finance-title'>{text.summary}</h2>
-			<h3>{text.current}</h3>
-			<Figures
-				items={[
-					...(
-						['business', 'reserved', 'available', 'personal', 'inventory', 'capital'] as const
-					).map((field): [string, string] => [text[field], money(current[field])]),
-					[
-						text.nextRent,
-						current.nextRent === null
-							? text.noPayment
-							: text.day + ' ' + String(current.nextRent) + ' · ' + money(current.reserved),
-					],
-				]}
-			/>
-			{view && (
+			{current && (
+				<>
+					<h3>{text.current}</h3>
+					<Figures
+						items={[
+							...(
+								['business', 'reserved', 'available', 'personal', 'inventory', 'capital'] as const
+							).map((field): [string, string] => [text[field], money(current[field])]),
+							[
+								text.nextRent,
+								current.nextRent === null
+									? text.noPayment
+									: text.day + ' ' + String(current.nextRent) + ' · ' + money(current.reserved),
+							],
+						]}
+					/>
+				</>
+			)}
+			{view?.audit.status === 'mismatch' && <p role='alert'>{text.unconfirmedResults}</p>}
+			{view?.total && (
 				<Totals
 					title={text.allTime}
 					total={view.total}
@@ -391,19 +394,23 @@ export function Finance({
 			)}
 			{view && (
 				<>
-					<Totals
-						title={text.period}
-						total={view.period}
-						copy={text}
-						money={money}
-					/>
-					<Totals
-						title={text.filtered}
-						total={view.filtered}
-						copy={text}
-						money={money}
-						mixedRows={filter.type !== 'all' || Boolean(filter.query.trim())}
-					/>
+					{view.period && (
+						<Totals
+							title={text.period}
+							total={view.period}
+							copy={text}
+							money={money}
+						/>
+					)}
+					{view.filtered && (
+						<Totals
+							title={text.filtered}
+							total={view.filtered}
+							copy={text}
+							money={money}
+							mixedRows={filter.type !== 'all' || Boolean(filter.query.trim())}
+						/>
+					)}
 					{view.operations.length ? (
 						<FinanceHistory
 							rows={view.operations}
@@ -476,13 +483,14 @@ export function Finance({
 					)}
 				</>
 			)}
-			<Withdrawal
-				game={game}
-				copy={copy}
-				locale={locale}
-				controls={controls}
-				verified={view?.audit.status === 'balanced' || view?.audit.status === 'limited'}
-			/>
+			{current && (
+				<Withdrawal
+					game={game}
+					copy={copy}
+					locale={locale}
+					controls={controls}
+				/>
+			)}
 		</section>
 	);
 }
