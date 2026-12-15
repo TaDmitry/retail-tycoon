@@ -1,6 +1,12 @@
 'use client';
 
-import { type Command, type Game, type Intent, matches } from '@retail-tycoon/game-core';
+import {
+	campaignRentDay,
+	type Command,
+	type Game,
+	type Intent,
+	matches,
+} from '@retail-tycoon/game-core';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
@@ -66,6 +72,7 @@ export function GameWorkspace({
 			window.removeEventListener('pageshow', restore);
 		};
 	}, [mode]);
+	const nextRentDay = game && outlet ? campaignRentDay(game, outlet.rent) : null;
 	const labels = copy.game;
 	const money = moneyFormatter(locale);
 	const [busy, setBusy] = useState(false);
@@ -310,7 +317,13 @@ export function GameWorkspace({
 									<div>
 										<dt>{labels.finance.nextRent}</dt>
 										<dd>
-											{money(outlet.rent.amountCents)} · {labels.day} {outlet.rent.nextDay}
+											{nextRentDay === null
+												? labels.finance.noPayment
+												: money(outlet.rent.amountCents) +
+													' · ' +
+													labels.day +
+													' ' +
+													String(nextRentDay)}
 										</dd>
 									</div>
 								</dl>

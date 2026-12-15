@@ -1,4 +1,4 @@
-﻿import { confirmedProfit, RENT_PERIOD, reservedRent, safe } from './finance.ts';
+﻿import { campaignRentDay, confirmedProfit, RENT_PERIOD, reservedRent, safe } from './finance.ts';
 import { createOutlet, outletRules } from './inventory.ts';
 import type { Game, TradingOutlet } from './state.ts';
 
@@ -37,7 +37,8 @@ export function developmentQuote(game: Game, kind: Development, outletId: number
 	const reservedCents = nextOutlets
 		? reservedRent({ ...game, outlets: nextOutlets })
 		: reservedRent(game);
-	const nextRentDay = nextOutlets?.at(-1)?.rent.nextDay ?? game.outlets[0].rent.nextDay;
+	const nextRent = nextOutlets?.at(-1)?.rent;
+	const nextRentDay = nextRent ? campaignRentDay(game, nextRent) : null;
 	const error =
 		game.status === 'bankrupt'
 			? 'bankrupt'

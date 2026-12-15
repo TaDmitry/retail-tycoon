@@ -80,6 +80,18 @@ it('rejects unavailable products, invalid stages, inadequate profit, cash and fu
 	expect(developmentQuote({ ...upgraded, businessCents: 679_999 }, 'open', 2).error).toBe(
 		'reserve'
 	);
+	const openingOn = (day: number) =>
+		developmentQuote(
+			{
+				...upgraded,
+				day,
+				outlets: [{ ...upgraded.outlets[0], rent: { ...upgraded.outlets[0].rent, nextDay: 360 } }],
+			},
+			'open',
+			2
+		);
+	expect(openingOn(336)).toMatchObject({ nextRentDay: 365, reservedCents: 180_000 });
+	expect(openingOn(337)).toMatchObject({ nextRentDay: null, reservedCents: 90_000 });
 	const opened = apply({ ...upgraded, businessCents: 800_000 }, { kind: 'open' }, 2).game;
 	expect(opened.businessCents).toBe(300_000);
 	expect(reservedRent(opened)).toBe(180_000);

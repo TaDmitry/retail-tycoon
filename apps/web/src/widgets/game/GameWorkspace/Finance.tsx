@@ -1,4 +1,5 @@
 import {
+	campaignRentDay,
 	catalog,
 	currentFinances,
 	defaultFilter,
@@ -259,7 +260,7 @@ export function Finance({
 							...(current.nextRent === null
 								? [[text.nextRent, text.noPayment] as [string, string]]
 								: game.outlets
-										.filter(({ rent }) => rent.nextDay <= game.start.campaignDays)
+										.filter(({ rent }) => campaignRentDay(game, rent) !== null)
 										.map(({ id, type, rent }): [string, string] => [
 											game.outlets.length === 1
 												? text.nextRent

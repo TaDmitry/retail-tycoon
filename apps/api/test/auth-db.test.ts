@@ -603,11 +603,14 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	}
 	assert.deepEqual(await readGame(sessionCookie), next);
 	const journalBeforeRestart = await ledger();
-	await app.close();
-	runtime = createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger);
-	app = await createApplication(runtime, config, logger);
-	await app.listen(0, '127.0.0.1');
-	base = (await app.getUrl()) + '/internal/auth/';
+	const restart = async () => {
+		await app.close();
+		runtime = createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger);
+		app = await createApplication(runtime, config, logger);
+		await app.listen(0, '127.0.0.1');
+		base = (await app.getUrl()) + '/internal/auth/';
+	};
+	await restart();
 	assert.deepEqual(await readGame(sessionCookie), next);
 	assert.deepEqual(await ledger(), journalBeforeRestart);
 	assert.equal((await finance()).total?.rent, '30000');
@@ -757,11 +760,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 			);
 			assert.deepEqual(await ledger(), records);
 			await writeSnapshot(before);
-			await app.close();
-			runtime = createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger);
-			app = await createApplication(runtime, config, logger);
-			await app.listen(0, '127.0.0.1');
-			base = (await app.getUrl()) + '/internal/auth/';
+			await restart();
 			assert.deepEqual(await readGame(sessionCookie), next);
 			assert.equal((await finance({ scope: 2 })).audit.status, 'limited');
 			assert.deepEqual(await ledger(), records);
@@ -775,6 +774,165 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	assert.equal((await post(paid)).status, 412);
 	assert.deepEqual(await ledger(), []);
 	assert.deepEqual(await readGame(otherCookie), independent);
+	await context.test(
+		'settles simultaneous store rents in one atomic, replayable HTTP command',
+		async () => {
+			const fresh = await readGame(sessionCookie);
+			const {
+				outlets: [{ rent, openedDay, ...outlet }],
+				opening,
+				expansionCents,
+				rentFromRevision,
+				...state
+			} = snapshot(fresh);
+			// A fixed V2 opening and real orders make day 60 affordable but leave cash for only one day 90 payment.
+			await writeSnapshot({
+				...state,
+				format: 2,
+				seed: '00000000-0000-4000-8000-000000000001',
+				outlet,
+				businessCents: 900_000,
+				operations: [],
+			});
+			next = await readGame(sessionCookie);
+			const closeDay = () =>
+				({ ...intent(next), kind: 'advance', day: next.day, outletId: null }) as const;
+			const replenish = async () => {
+				const lines = outletRules.kiosk.products.flatMap((product) => {
+					const row = next.outlets[0].stock.find((slot) => slot.productId === product.id);
+					assert(row);
+					const quantity = 2 * product.baseDemand - row.quantity;
+					return quantity > 0
+						? [{ productId: product.id, unitCents: product.costCents, quantity }]
+						: [];
+				});
+				if (lines.length) await accept({ ...intent(next), kind: 'buy', lines });
+			};
+			for (const product of outletRules.kiosk.products) {
+				await accept({
+					...intent(next),
+					kind: 'price',
+					productId: product.id,
+					retailCents: Math.round(product.marketCents + product.costCents / 2),
+				});
+			}
+			while (next.day < 31) {
+				await replenish();
+				await accept(closeDay());
+			}
+			await accept({ ...intent(next), kind: 'upgrade' });
+			await accept({ ...intent(next), kind: 'open', outletId: 2 });
+			while (next.day < 60) await accept(closeDay());
+			for (const outletId of [1, 2]) {
+				await accept({
+					...intent(next),
+					kind: 'buy',
+					outletId,
+					lines: [{ productId: 'bread', quantity: 120, unitCents: 100 }],
+				});
+			}
+
+			const verifyDay = async (
+				day: number,
+				expected: { status: Game['status']; sold: [number, number]; rent: [number, number] }
+			) => {
+				assert.equal(next.day, day);
+				assert.deepEqual(
+					next.outlets.map(({ rent }) => rent.nextDay),
+					[day, day]
+				);
+				const closing = closeDay();
+				const before = next;
+				const beforeLedger = await ledger();
+				await rollback(closing);
+				await accept(closing);
+				assert.equal(next.status, expected.status);
+				assert.equal(next.revision, before.revision + 1);
+				assert.equal(next.day, expected.status === 'active' ? day + 1 : day);
+				const report = next.reports.at(-1);
+				assert(report?.outlets);
+				assert.equal(report.day, day);
+				const paid = expected.rent[0] + expected.rent[1];
+				assert.equal(report.operatingCents, paid);
+				assert.equal(next.businessCents, before.businessCents + report.revenueCents - paid);
+				assert.deepEqual(
+					report.outlets.map(({ outletId, sold, rent }) => [outletId, sold, rent?.status]),
+					[
+						[1, expected.sold[0], 'paid'],
+						[2, expected.sold[1], expected.rent[1] ? 'paid' : 'unpaid'],
+					]
+				);
+				const records = await ledger();
+				assert.equal(records.length, beforeLedger.length + 1);
+				assert.equal(records.at(-1)?.outlet_id, null);
+				assert.deepEqual(await (await post(closing)).json(), { game: next });
+				assert.deepEqual(await ledger(), records);
+
+				const filter = { from: day, to: day, query: closing.commandId };
+				const overall = await finance(filter);
+				assert.equal(overall.audit.status, 'limited');
+				assert(overall.period);
+				assert.equal(overall.period.rent, String(paid));
+				assert.equal(overall.period.revenue, String(report.revenueCents));
+				const byStore: FinanceView[] = [];
+				for (const [index, store] of report.outlets.entries()) {
+					const view = await finance({ ...filter, scope: store.outletId });
+					byStore.push(view);
+					assert(view.period);
+					const rent = expected.rent[index] ?? 0;
+					const payment = view.operations.find(
+						(row) => row.type === 'rent' || row.type === 'unpaid'
+					);
+					assert(payment);
+					assert.equal(payment.type, rent ? 'rent' : 'unpaid');
+					assert.equal(payment.outflow, rent);
+					assert.equal(payment.requiredCents, 90_000);
+					assert.equal(view.period.rent, String(rent));
+					assert.equal(view.period.revenue, String(store.revenueCents));
+					assert(view.operations.some((row) => row.type === 'sale' && row.quantity === store.sold));
+					assert(
+						view.operations.every(
+							(row) => row.outletId === store.outletId && row.commandId === closing.commandId
+						)
+					);
+				}
+				await restart();
+				assert.deepEqual(await readGame(sessionCookie), next);
+				assert.deepEqual(await ledger(), records);
+				assert.deepEqual(await finance(filter), overall);
+				assert.deepEqual(await finance({ ...filter, scope: 1 }), byStore[0]);
+				assert.deepEqual(await finance({ ...filter, scope: 2 }), byStore[1]);
+				assert.deepEqual(await (await post(closing)).json(), { game: next });
+				assert.deepEqual(await ledger(), records);
+			};
+
+			await verifyDay(60, { status: 'active', sold: [17, 25], rent: [90_000, 90_000] });
+			// Keep bread stocked until the next simultaneous payment to verify both stores' sales again.
+			for (const outletId of [1, 2])
+				await accept({
+					...intent(next),
+					kind: 'price',
+					outletId,
+					productId: 'bread',
+					retailCents: 1000,
+				});
+			while (next.day < 90) await accept(closeDay());
+			for (const outletId of [1, 2])
+				await accept({
+					...intent(next),
+					kind: 'price',
+					outletId,
+					productId: 'bread',
+					retailCents: 125,
+				});
+			await verifyDay(90, { status: 'bankrupt', sold: [22, 16], rent: [90_000, 0] });
+			assert.equal(next.businessCents, 1175);
+			assert.equal((await finance()).total?.rent, '300000');
+			assert.equal((await finance({ scope: 1 })).period?.rent, '210000');
+			assert.equal((await finance({ scope: 2 })).period?.rent, '90000');
+		}
+	);
+
 	const wrongPassword = await request('login', { body: { email, password: 'wrong' } });
 	const missingUser = await request('login', {
 		body: { email: randomUUID() + '@example.test', password: 'wrong' },

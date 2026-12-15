@@ -395,6 +395,36 @@ async function updateAccountFixture(game: Game, state: object) {
 	}
 }
 
+test('shows only campaign rent in overview, development and finances', async ({
+	page,
+	baseURL,
+}) => {
+	const game = await fixture(page, 'guest', baseURL);
+	await page.goto(game.url);
+	await game.advanceTo(360);
+	const payment = page.getByText('Next rent payment', { exact: true });
+	await expect(payment.locator('..')).toContainText('$300.00 · Day 360');
+	await button(page, 'Development').press('Enter');
+	await expect(payment.locator('..')).toContainText('$900.00 · Day 360');
+
+	await game.advanceTo(361);
+	await expect(payment.locator('..')).toContainText('No upcoming payment');
+	await button(page, 'Development').press('Enter');
+	await expect(payment.locator('..')).toContainText('No upcoming payment');
+	await button(page, 'Finances').press('Enter');
+	await expect(payment.locator('..')).toContainText('No upcoming payment');
+	expect((await game.refresh()).outlets[0].rent.nextDay).toBe(390);
+
+	await game.advanceTo(365);
+	await button(page, 'Next day').press('Enter');
+	await expect(
+		page.getByText('Day 365 is complete. Free play is not available yet.')
+	).toBeVisible();
+	await button(page, 'Overview').press('Enter');
+	await expect(payment.locator('..')).toContainText('No upcoming payment');
+	expect((await game.refresh()).outlets[0].rent.nextDay).toBe(390);
+});
+
 for (const mode of ['guest', 'account'] as const) {
 	test(
 		mode + ' shows unpaid rent and preserves history after bankruptcy',
@@ -426,6 +456,11 @@ for (const mode of ['guest', 'account'] as const) {
 				page.getByText('The campaign ended in bankruptcy.', { exact: true })
 			).toBeVisible();
 			await expect(button(page, 'Next day')).toHaveCount(0);
+			await button(page, 'Overview').press('Enter');
+			const payment = page.getByText('Next rent payment', { exact: true });
+			await expect(payment.locator('..')).toContainText('No upcoming payment');
+			await button(page, 'Development').press('Enter');
+			await expect(payment.locator('..')).toContainText('No upcoming payment');
 			await page.reload();
 			await button(page, 'Finances').click();
 			await expect(

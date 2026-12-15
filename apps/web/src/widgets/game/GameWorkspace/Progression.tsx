@@ -59,7 +59,12 @@ export function Progression({
 				String(next.traffic) + ' ± ' + String(next.variation)
 			),
 		],
-		[copy.finance.nextRent, money(next.rent) + ' · ' + copy.day + ' ' + String(quote.nextRentDay)],
+		[
+			copy.finance.nextRent,
+			quote.nextRentDay === null
+				? copy.finance.noPayment
+				: money(next.rent) + ' · ' + copy.day + ' ' + String(quote.nextRentDay),
+		],
 	] satisfies [string, string | number][];
 	return (
 		<section

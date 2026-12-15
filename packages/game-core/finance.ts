@@ -35,10 +35,13 @@ export function rentTerms(day: number): RentTerms {
 	const due = Math.ceil(day / RENT_PERIOD) * RENT_PERIOD;
 	return { amountCents: RENT_CENTS, period: RENT_PERIOD, firstDay: due, nextDay: due };
 }
+export function campaignRentDay(game: Pick<Game, 'start' | 'status'>, rent: RentTerms) {
+	return game.status === 'active' && rent.nextDay <= game.start.campaignDays ? rent.nextDay : null;
+}
+
 export function reservedRent(game: Pick<Game, 'outlets' | 'start' | 'status'>) {
-	if (game.status !== 'active') return 0;
 	return game.outlets.reduce(
-		(total, { rent }) => total + (rent.nextDay <= game.start.campaignDays ? rent.amountCents : 0),
+		(total, { rent }) => total + (campaignRentDay(game, rent) === null ? 0 : rent.amountCents),
 		0
 	);
 }
