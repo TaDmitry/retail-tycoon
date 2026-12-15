@@ -3,7 +3,8 @@
 [STAGE-08](../../../PLAN.md#стабилизация-production-e2e-после-stage-08) · Codex ·
 `fix/stage-08-e2e-stability` · 2026-12-16.
 
-Запись выборочная. Сохранены фактический запрос из вложения и ответ о локальных проверках.
+Запись выборочная. Сохранены фактический запрос, ответы о проверках и публикации, а также выдержка
+из подтверждения независимого ревью.
 
 ## Запрос пользователя
 
@@ -236,9 +237,58 @@
 <!-- prettier-ignore-end -->
 <!-- markdownlint-restore -->
 
+## Итоговый ответ инструмента
+
+<!-- markdownlint-capture -->
+<!-- markdownlint-disable -->
+<!-- prettier-ignore-start -->
+
+> Hotfix опубликован в [Draft PR №8](https://github.com/TaDmitry/retail-tycoon/pull/8), SHA `79eb112e164b9b7b1fd970013d1df6f3af0fec5a`. [Foundation CI №32](https://github.com/TaDmitry/retail-tycoon/actions/runs/49634387565) прошёл на Ubuntu 24.04, production E2E — **38/38**.
+>
+> В управляемом эксперименте на исходной сборке таймер открытия Modal забирал фокус у кнопки подтверждения. Enter попадал в контейнер, и команда не выполнялась. Unit-тест воспроизвёл тот же перехват. Этот механизм объясняет оба симптома старого CI. Точный порядок событий в тех прогонах неизвестен, поскольку трассы не сохранились. Все 12 обычных повторов исходного сценария в Windows прошли.
+>
+> Исправил установку фокуса и подключение клавиатурных обработчиков при монтировании Modal. E2E проверяет начальный фокус и подтверждает действия через Tab и Enter. При сбое Foundation сохраняет трассу без исходников и контекст ошибки только для гостевого сценария с синтетическими данными. Срок хранения — три дня.
+>
+> - **20/20** последовательных повторов `mobile-300` на Windows, один worker, без retries.
+> - **38/38** локальных production E2E, включая гостевой и аккаунтный режимы на desktop и при 300 CSS px.
+> - **4/4** теста Modal, **6/6** PostgreSQL/HTTP. Прошли `pnpm verify`, проверки документации, ссылок, секретов и diff, а также штатные Git hooks.
+>
+> Результаты записаны в [PLAN.md](https://github.com/TaDmitry/retail-tycoon/blob/79eb112e164b9b7b1fd970013d1df6f3af0fec5a/PLAN.md#стабилизация-production-e2e-после-stage-08) и [AI-записи №012](https://github.com/TaDmitry/retail-tycoon/blob/79eb112e164b9b7b1fd970013d1df6f3af0fec5a/docs/ai/008-stage-08/012-codex-e2e-stability.md). Рабочая директория чистая. TD-004 открыт, STAGE-09 в `TODO`.
+
+<!-- prettier-ignore-end -->
+<!-- markdownlint-restore -->
+
+## Подтверждение пользователя, выдержка
+
+<!-- markdownlint-capture -->
+<!-- markdownlint-disable -->
+<!-- prettier-ignore-start -->
+
+> Независимый Code Review коммита `79eb112e164b9b7b1fd970013d1df6f3af0fec5a` завершён.
+>
+> Блокирующих замечаний не обнаружено.
+>
+> Исправление Modal, регрессионное покрытие, изменения Playwright и ограниченная диагностика Foundation согласованы.
+>
+> Foundation CI №32 успешно прошёл на актуальном SHA. Результаты 4/4 Modal, 6/6 PostgreSQL/HTTP и 38/38 production E2E независимо подтверждены по логам GitHub Actions.
+>
+> Разрешаю окончательное завершение hotfix.
+
+<!-- prettier-ignore-end -->
+<!-- markdownlint-restore -->
+
 ## Пояснения редактора
 
 Результаты до исправления и после него приведены в
 [PLAN](../../../PLAN.md#стабилизация-production-e2e-после-stage-08). Итог публикации и
 Linux-проверки отражён в
 [Foundation CI ветки hotfix](https://github.com/TaDmitry/retail-tycoon/actions/workflows/foundation.yml?query=branch%3Afix%2Fstage-08-e2e-stability).
+
+По сообщению пользователя, независимое ревью `79eb112` согласовало исправление Modal, регрессионные
+тесты, настройки Playwright и ограничение артефактов Foundation. Блокирующих замечаний не было.
+Проверяющий подтвердил 4/4 теста Modal, 6/6 PostgreSQL/HTTP и 38/38 production E2E по логам
+[Foundation CI №32](https://github.com/TaDmitry/retail-tycoon/actions/runs/49634387565). В
+эксперименте воспроизведён перехват фокуса. Для двух исторических падений
+[Foundation CI №31](https://github.com/TaDmitry/retail-tycoon/actions/runs/49622705806) это
+вероятная причина. Последовательность событий этих падений не установлена. Слияние hotfix разрешено
+после зелёного Foundation CI на новом SHA [PR №8](https://github.com/TaDmitry/retail-tycoon/pull/8).
