@@ -3,7 +3,14 @@ import { type RentPayment, rentTerms } from './finance.ts';
 import type { DayEffect, Observation } from './simulation.ts';
 import { FORMAT, type Game, hydrate, matches, openingGame, record, snapshot } from './state.ts';
 
-// Run, outlet, day and revision are implicit in the opening position and ordered entries.
+// Run, day and revision are implicit in the opening position and ordered entries.
+type OutletEntry = [
+	outletId: number,
+	visitors: number,
+	buyers: number,
+	lines: DayEffect['lines'],
+	rent?: RentPayment,
+];
 export type Entry =
 	| [
 			id: string,
@@ -13,12 +20,48 @@ export type Entry =
 			lines: DayEffect['lines'],
 			rent?: RentPayment,
 	  ]
-	| [id: string, kind: 'buy', lines: [product: string, quantity: number, unit: number][]]
-	| [id: string, kind: 'price', product: string, previous: number, next: number]
-	| [id: string, kind: 'withdraw', amountCents: number];
+	| [
+			id: string,
+			kind: 'buy',
+			lines: [product: string, quantity: number, unit: number][],
+			outletId?: number,
+	  ]
+	| [id: string, kind: 'price', product: string, previous: number, next: number, outletId?: number]
+	| [id: string, kind: 'withdraw', amountCents: number]
+	| [id: string, kind: 'upgrade' | 'open', outletId: number, amountCents: number]
+	| [id: string, kind: 'day', outlets: OutletEntry[]]
+	| [
+			id: string,
+			kind: 'advance',
+			visitors: number,
+			buyers: number,
+			lines: DayEffect['lines'],
+			rent: RentPayment | null,
+			scope: null,
+	  ];
 
 export function pack(cmd: Command, effect: Effect): Entry {
 	if (cmd.kind === 'advance' && effect.kind === 'advance') {
+		if (effect.outlets)
+			return [
+				cmd.commandId,
+				'day',
+				effect.outlets.map(({ report, lines }) => {
+					const outlet: OutletEntry = [report.outletId, report.visitors, report.buyers, lines];
+					if (report.rent) outlet.push(report.rent);
+					return outlet;
+				}),
+			];
+		if (cmd.outletId === null)
+			return [
+				cmd.commandId,
+				'advance',
+				effect.report.visitors,
+				effect.report.buyers,
+				effect.lines,
+				effect.report.rent ?? null,
+				null,
+			];
 		const entry: Entry = [
 			cmd.commandId,
 			'advance',
@@ -29,14 +72,32 @@ export function pack(cmd: Command, effect: Effect): Entry {
 		if (effect.report.rent) entry.push(effect.report.rent);
 		return entry;
 	}
-	if (cmd.kind === 'buy' && effect.kind === 'buy')
-		return [
+	if (cmd.kind === 'buy' && effect.kind === 'buy') {
+		const entry: Extract<Entry, [string, 'buy', ...unknown[]]> = [
 			cmd.commandId,
 			'buy',
 			cmd.lines.map((line) => [line.productId, line.quantity, line.unitCents]),
 		];
-	if (cmd.kind === 'price' && effect.kind === 'price')
-		return [cmd.commandId, 'price', cmd.productId, effect.previousCents, cmd.retailCents];
+		if (cmd.outletId !== null && cmd.outletId !== 1) entry.push(cmd.outletId);
+		return entry;
+	}
+	if (cmd.kind === 'price' && effect.kind === 'price') {
+		const entry: Extract<Entry, [string, 'price', ...unknown[]]> = [
+			cmd.commandId,
+			'price',
+			cmd.productId,
+			effect.previousCents,
+			cmd.retailCents,
+		];
+		if (cmd.outletId !== null && cmd.outletId !== 1) entry.push(cmd.outletId);
+		return entry;
+	}
+	if (
+		(cmd.kind === 'upgrade' || cmd.kind === 'open') &&
+		effect.kind === cmd.kind &&
+		cmd.outletId !== null
+	)
+		return [cmd.commandId, cmd.kind, cmd.outletId, effect.amountCents];
 	if (cmd.kind === 'withdraw' && effect.kind === 'withdraw')
 		return [cmd.commandId, 'withdraw', effect.amountCents];
 	throw new Error('Invalid operation');
@@ -47,15 +108,26 @@ function unpack(game: Game, entry: Entry): Command {
 		gameId: game.id,
 		revision: game.revision,
 		commandId: entry[0],
-		outletId: game.outlet.id,
+		outletId: game.outlets[0].id,
 	};
 	switch (entry[1]) {
+		case 'day':
+			return { ...common, kind: 'advance', day: game.day, outletId: null };
 		case 'advance':
-			return { ...common, kind: 'advance', day: game.day };
+			return {
+				...common,
+				kind: 'advance',
+				day: game.day,
+				outletId: entry.length === 7 ? null : common.outletId,
+			};
+		case 'upgrade':
+		case 'open':
+			return { ...common, kind: entry[1], outletId: entry[2] };
 		case 'buy':
 			return {
 				...common,
 				kind: 'buy',
+				outletId: entry[3] ?? common.outletId,
 				lines: entry[2].map(([productId, quantity, unitCents]) => ({
 					productId,
 					quantity,
@@ -65,7 +137,13 @@ function unpack(game: Game, entry: Entry): Command {
 		case 'withdraw':
 			return { ...common, outletId: null, kind: 'withdraw', amountCents: entry[2] };
 		case 'price':
-			return { ...common, kind: 'price', productId: entry[2], retailCents: entry[4] };
+			return {
+				...common,
+				kind: 'price',
+				outletId: entry[5] ?? common.outletId,
+				productId: entry[2],
+				retailCents: entry[4],
+			};
 	}
 }
 
@@ -138,13 +216,33 @@ function compareGame(compare: Compare, rebuilt: Game, saved: Game) {
 	compare('campaign', rebuilt.status, saved.status);
 	compare('businessCents', rebuilt.businessCents, saved.businessCents);
 	compare('personalCents', rebuilt.personalCents, saved.personalCents);
-	compare('rentDay', rebuilt.outlet.rent.nextDay, saved.outlet.rent.nextDay);
-	for (const [index, row] of rebuilt.outlet.stock.entries()) {
-		const actual = saved.outlet.stock[index];
-		if (!actual) continue;
-		compare('stockQuantity', row.quantity, actual.quantity, row.productId);
-		compare('stockCost', row.totalCostCents, actual.totalCostCents, row.productId);
-		compare('retailPrice', row.retailCents, actual.retailCents, row.productId);
+	compare('stage', rebuilt.stage, saved.stage);
+	compare('expansionCents', rebuilt.expansionCents, saved.expansionCents);
+	for (const { id } of rebuilt.outlets
+		.concat(saved.outlets)
+		.filter(
+			(outlet, index, all) => all.findIndex((candidate) => candidate.id === outlet.id) === index
+		)) {
+		const expected = rebuilt.outlets.find((outlet) => outlet.id === id);
+		const actual = saved.outlets.find((outlet) => outlet.id === id);
+		const prefix = 'outlet.' + String(id) + '.';
+		if (!expected || !actual) {
+			compare(prefix + 'existence', String(Boolean(expected)), String(Boolean(actual)));
+			continue;
+		}
+		compare(prefix + 'type', expected.type, actual.type);
+		compare(prefix + 'openedDay', expected.openedDay, actual.openedDay);
+		correction(compare, expected.rent, actual.rent, prefix + 'rent');
+		for (const row of expected.stock) {
+			const value = actual.stock.find((stock) => stock.productId === row.productId);
+			if (!value) {
+				compare(prefix + 'product', row.productId, 'missing', row.productId);
+				continue;
+			}
+			compare(prefix + 'stockQuantity', row.quantity, value.quantity, row.productId);
+			compare(prefix + 'stockCost', row.totalCostCents, value.totalCostCents, row.productId);
+			compare(prefix + 'retailPrice', row.retailCents, value.retailCents, row.productId);
+		}
 	}
 }
 function correction(compare: Compare, expected: unknown, actual: unknown, field: string) {
@@ -174,15 +272,41 @@ function correction(compare: Compare, expected: unknown, actual: unknown, field:
 	}
 	compare(field, JSON.stringify(expected), JSON.stringify(actual));
 }
-function observation(result: unknown): Observation {
-	if (!record(result) || !record(result.report) || !Array.isArray(result.lines))
-		throw new RangeError();
-	const lines = result.lines as DayEffect['lines'];
+function observation(game: Game, outletId: number, report: unknown, lines: unknown): Observation {
+	const outlet = game.outlets.find((item) => item.id === outletId);
+	if (!outlet || !record(report) || !Array.isArray(lines))
+		throw new RangeError('Invalid observation');
+	const saved = new Map((lines as DayEffect['lines']).map((line) => [line[0], line[1]]));
 	return {
-		visitors: Number(result.report.visitors),
-		buyers: Number(result.report.buyers),
-		demand: lines.map((line) => line[1]),
+		visitors: Number(report.visitors),
+		buyers: Number(report.buyers),
+		demand: outlet.stock.map((row) => saved.get(row.productId) ?? NaN),
 	};
+}
+
+function observations(game: Game, result: unknown) {
+	if (!record(result)) throw new RangeError('Invalid day');
+	if (!Array.isArray(result.outlets))
+		return observation(game, game.outlets[0].id, result.report, result.lines);
+	return new Map(
+		(result.outlets as unknown[]).map((item) => {
+			if (!record(item) || !record(item.report)) throw new RangeError('Invalid outlet day');
+			const id = Number(item.report.outletId);
+			return [id, observation(game, id, item.report, item.lines)] as const;
+		})
+	);
+}
+
+function compactObservations(game: Game, entry: Entry) {
+	if (entry[1] === 'day')
+		return new Map(
+			entry[2].map(
+				([id, visitors, buyers, lines]) =>
+					[id, observation(game, id, { visitors, buyers }, lines)] as const
+			)
+		);
+	if (entry[1] !== 'advance') throw new RangeError('Invalid day');
+	return observation(game, game.outlets[0].id, { visitors: entry[2], buyers: entry[3] }, entry[4]);
 }
 
 function replay(saved: Game, history: readonly unknown[], compact: boolean, repeatId?: string) {
@@ -198,7 +322,7 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 		try {
 			const beforeComparison = differences.length;
 			if (rebuilt.revision === saved.rentFromRevision) {
-				compare('rentOpeningDay', rentTerms(rebuilt.day).firstDay, saved.outlet.rent.firstDay);
+				compare('rentOpeningDay', rentTerms(rebuilt.day).firstDay, saved.outlets[0].rent.firstDay);
 			}
 			const entry = raw as Entry;
 			const row = raw as JournalCommand;
@@ -222,12 +346,8 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 				intent,
 				intent.kind === 'advance'
 					? compact
-						? {
-								visitors: Number(entry[2]),
-								buyers: Number(entry[3]),
-								demand: (entry[4] as DayEffect['lines']).map((line) => line[1]),
-							}
-						: observation(row.result)
+						? compactObservations(rebuilt, entry)
+						: observations(rebuilt, row.result)
 					: true
 			);
 			if ('error' in result) {
@@ -260,7 +380,7 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 	}
 	if (rebuilt.revision === saved.rentFromRevision) {
 		const nextDay = rebuilt.status === 'complete' ? rebuilt.day + 1 : rebuilt.day;
-		compare('rentOpeningDay', rentTerms(nextDay).firstDay, saved.outlet.rent.firstDay);
+		compare('rentOpeningDay', rentTerms(nextDay).firstDay, saved.outlets[0].rent.firstDay);
 	}
 	compareGame(compare, rebuilt, saved);
 	if (!compact) correction(compare, rebuilt.reports, saved.reports, 'reports');
@@ -285,7 +405,11 @@ export function inspectGuest(value: unknown, repeatId?: string) {
 		const game = hydrate(value, []);
 		return game ? { game, ...replay(game, [], true) } : null;
 	}
-	if ((value.format !== FORMAT && value.format !== 3) || !Array.isArray(operations)) return null;
+	if (
+		(value.format !== FORMAT && value.format !== 4 && value.format !== 3) ||
+		!Array.isArray(operations)
+	)
+		return null;
 	const game = hydrate(state, [], false);
 	if (!game) return null;
 	const result = replay(game, operations, true, repeatId);

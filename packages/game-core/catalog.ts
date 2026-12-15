@@ -30,7 +30,7 @@ function product(
 ): Product {
 	return { id, category, name: { ru, en }, costCents, marketCents, baseDemand };
 }
-export const catalog: readonly Product[] = [
+export const kioskCatalog: readonly Product[] = [
 	product('bread', 'bakery', 'Хлеб', 'Bread', 100, 125, 12),
 	product('bun', 'bakery', 'Булочка', 'Bun', 50, 75, 10),
 	product('milk', 'dairy', 'Молоко', 'Milk', 120, 160, 10),
@@ -45,4 +45,14 @@ export const catalog: readonly Product[] = [
 	product('cookies', 'sweets', 'Печенье', 'Cookies', 90, 130, 7),
 	product('soap', 'household', 'Мыло', 'Soap', 70, 110, 4),
 	product('detergent', 'household', 'Стиральный порошок', 'Laundry detergent', 300, 420, 3),
+];
+
+export const catalog: readonly Product[] = [
+	...kioskCatalog,
+	product('eggs', 'dairy', 'Яйца', 'Eggs', 200, 270, 8),
+	product('yogurt', 'dairy', 'Йогурт', 'Yogurt', 80, 115, 8),
+	product('chicken', 'meat', 'Куриное мясо', 'Chicken', 320, 430, 5),
+	product('tea', 'pantry', 'Чай', 'Tea', 180, 250, 4),
+	product('coffee', 'pantry', 'Кофе', 'Coffee', 450, 600, 4),
+	product('toothpaste', 'household', 'Зубная паста', 'Toothpaste', 150, 210, 3),
 ];

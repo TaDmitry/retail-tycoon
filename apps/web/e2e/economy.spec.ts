@@ -144,12 +144,12 @@ for (const mode of ['guest', 'account'] as const) {
 		await expect(page.getByText('$9,840.00')).toBeVisible();
 		const ready = await snapshot();
 		expect(ready.revision).toBe(3);
-		expect(ready.outlet.stock[0]).toMatchObject({
+		expect(ready.outlets[0].stock[0]).toMatchObject({
 			quantity: 100,
 			totalCostCents: 10000,
 			retailCents: 110,
 		});
-		expect(ready.outlet.stock[2]).toMatchObject({ quantity: 50, totalCostCents: 6000 });
+		expect(ready.outlets[0].stock[2]).toMatchObject({ quantity: 50, totalCostCents: 6000 });
 		const first = next(ready);
 		await checkInterruptedDay(page, guest, raw);
 		await expect(page.getByText('Day 2 of 365')).toBeVisible();

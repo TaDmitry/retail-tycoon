@@ -1,4 +1,5 @@
 import {
+	campaignRentDay,
 	catalog,
 	currentFinances,
 	defaultFilter,
@@ -29,6 +30,7 @@ const totals = [
 	'costOfGoods',
 	'gross',
 	'operating',
+	'expansion',
 	'net',
 	'inflow',
 	'outflow',
@@ -255,12 +257,16 @@ export function Finance({
 							...(
 								['business', 'reserved', 'available', 'personal', 'inventory', 'capital'] as const
 							).map((field): [string, string] => [text[field], money(current[field])]),
-							[
-								text.nextRent,
-								current.nextRent === null
-									? text.noPayment
-									: text.day + ' ' + String(current.nextRent) + ' · ' + money(current.reserved),
-							],
+							...(current.nextRent === null
+								? [[text.nextRent, text.noPayment] as [string, string]]
+								: game.outlets
+										.filter(({ rent }) => campaignRentDay(game, rent) !== null)
+										.map(({ id, type, rent }): [string, string] => [
+											game.outlets.length === 1
+												? text.nextRent
+												: text.nextRent + ' · ' + copy[type] + ' ' + String(id),
+											text.day + ' ' + String(rent.nextDay) + ' · ' + money(rent.amountCents),
+										])),
 						]}
 					/>
 				</>
@@ -333,9 +339,14 @@ export function Finance({
 						}}
 					>
 						<option value='all'>{text.all}</option>
-						<option value={game.outlet.id}>
-							{text.kiosk} {game.outlet.id}
-						</option>
+						{game.outlets.map((outlet) => (
+							<option
+								key={outlet.id}
+								value={outlet.id}
+							>
+								{copy[outlet.type]} {outlet.id}
+							</option>
+						))}
 						<option value='business'>{text.businessOnly}</option>
 					</select>
 				</label>
@@ -459,12 +470,15 @@ export function Finance({
 							{view.audit.differences.map(
 								({ field, productId, expected, actual, delta }, index) => {
 									const name = catalog.find((item) => item.id === productId)?.name[language];
-									const label = Object.hasOwn(text, field)
-										? text[field as keyof Copy]
-										: text.recordedOperation + ' ' + field;
+									const outlet = /^outlet\.(\d+)\.(.+)$/u.exec(field);
+									const key = outlet?.[2] ?? field;
+									const label = Object.hasOwn(text, key)
+										? text[key as keyof Copy]
+										: text.recordedOperation + ' ' + key;
 									return (
 										<li key={index}>
 											<strong>
+												{outlet ? text.outlet + ' ' + String(outlet[1]) + ' · ' : ''}
 												{name ? name + ' · ' : ''}
 												{label}
 											</strong>

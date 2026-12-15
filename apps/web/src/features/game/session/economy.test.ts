@@ -40,8 +40,8 @@ it('buys at verified prices and rejects the entire basket on any error', () => {
 	const result = execute(game, cmd);
 	if ('error' in result) throw Error(result.error);
 	expect(result.game.businessCents).toBe(990000);
-	expect(result.game.outlet.stock[0]).toMatchObject({ quantity: 100, totalCostCents: 10000 });
-	expect(capital(result.game.businessCents, result.game.outlet.stock)).toBe(1000000);
+	expect(result.game.outlets[0].stock[0]).toMatchObject({ quantity: 100, totalCostCents: 10000 });
+	expect(capital(result.game.businessCents, result.game.outlets[0].stock)).toBe(1000000);
 	expect(profit(0, 0).netCents).toBe(0);
 	expect(
 		priceMetrics(
@@ -62,16 +62,17 @@ it('buys at verified prices and rejects the entire basket on any error', () => {
 			{ ...cmd, revision: Number.MAX_SAFE_INTEGER }
 		)
 	).toEqual({ error: 'overflow' });
-	expect(() => capital(Number.MAX_SAFE_INTEGER, result.game.outlet.stock)).toThrow(RangeError);
+	expect(() => capital(Number.MAX_SAFE_INTEGER, result.game.outlets[0].stock)).toThrow(RangeError);
 	expect(game.businessCents).toBe(1000000);
-	expect(game.outlet.stock[0]?.quantity).toBe(0);
+	expect(game.outlets[0].stock[0]?.quantity).toBe(0);
 });
 it('restores a v2 opening, accumulates actual costs and checks the immutable guest ledger', () => {
 	const {
 		reports,
 		opening,
 		rentFromRevision,
-		outlet: { rent, ...outlet },
+		outlets: [{ rent, openedDay, ...outlet }],
+		expansionCents,
 		...legacy
 	} = start();
 	outlet.stock[0] = {
@@ -87,7 +88,7 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 		revision: 11,
 		businessCents: 996000,
 		opening: { revision: 11 },
-		outlet: v2.outlet,
+		outlets: [v2.outlet],
 	});
 	expect(decodeGame({ ...v2, operations: [1] })).toBeNull();
 	sessionStorage.setItem('retail.guest', JSON.stringify(v2));
@@ -95,7 +96,7 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 		const cmd = command(game, { kind: 'buy', lines: [bread] });
 		const result = playGuest(cmd);
 		if ('error' in result) throw Error(result.error);
-		expect(result.game.outlet.stock[0]).toMatchObject({
+		expect(result.game.outlets[0].stock[0]).toMatchObject({
 			quantity: 150,
 			totalCostCents: 14000,
 			retailCents: 134,
@@ -111,7 +112,7 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 		expect(playGuest({ ...cmd, revision: 13 })).toEqual({ error: 'reuse' });
 		const slot = readGuest();
 		if (slot.kind !== 'saved') throw Error('Missing guest');
-		expect(slot.game.outlet.stock[0]).toMatchObject({ totalCostCents: 14000, retailCents: 50 });
+		expect(slot.game.outlets[0].stock[0]).toMatchObject({ totalCostCents: 14000, retailCents: 50 });
 		const saved = decodeGuest(JSON.parse(slot.raw));
 		expect(saved?.entries).toEqual([
 			[cmd.commandId, 'buy', [['bread', 100, 100]]],
@@ -130,7 +131,7 @@ function apply(game: Game, intent: Intent) {
 }
 it('settles example A exactly, allows losses and never restates a past sale', () => {
 	const loaded = apply(start(), { kind: 'buy', lines: [bread] });
-	const demand = loaded.outlet.stock.map((row) => (row.productId === 'bread' ? 20 : 0));
+	const demand = loaded.outlets[0].stock.map((row) => (row.productId === 'bread' ? 20 : 0));
 	const sales = { visitors: 80, buyers: 20, demand };
 	const { game, effect } = settle(loaded, sales);
 	expect(effect.report).toMatchObject({
@@ -140,8 +141,8 @@ it('settles example A exactly, allows losses and never restates a past sale', ()
 		grossCents: 500,
 	});
 	expect(game.businessCents).toBe(992500);
-	expect(game.outlet.stock[0]).toMatchObject({ quantity: 80, totalCostCents: 8000 });
-	expect(capital(game.businessCents, game.outlet.stock)).toBe(1000500);
+	expect(game.outlets[0].stock[0]).toMatchObject({ quantity: 80, totalCostCents: 8000 });
+	expect(capital(game.businessCents, game.outlets[0].stock)).toBe(1000500);
 	const changed = apply(game, { kind: 'price', productId: 'bread', retailCents: 1 });
 	expect(settle(changed, sales).effect.report.grossCents).toBe(-1980);
 	expect(changed.reports[0]?.revenueCents).toBe(2500);
@@ -184,7 +185,7 @@ it('samples demand independently of stock, with bounded price response and stabl
 	expect(observation.demand).toEqual(initial.demand);
 	const traded = apply(loaded, { kind: 'advance', day: 1 });
 	expect(traded.reports[0]?.sold).toBe(9);
-	expect(traded.outlet.stock[0]).toMatchObject({ quantity: 0, totalCostCents: 0 });
+	expect(traded.outlets[0].stock[0]).toMatchObject({ quantity: 0, totalCostCents: 0 });
 	expect(apply(loaded, { kind: 'advance', day: 1 })).toEqual(traded);
 	const demandAt = (retailCents: number) =>
 		observe(apply(game, { kind: 'price', productId: 'bread', retailCents })).demand[0] ?? 0;
@@ -204,10 +205,10 @@ it('preserves capital and complete replay across all 365 days, including multi-i
 		game = result.game;
 		if (result.effect.kind === 'advance')
 			earned += result.effect.report.netCents ?? result.effect.report.grossCents;
-		expect(capital(game.businessCents, game.outlet.stock)).toBe(1000000 + earned);
+		expect(capital(game.businessCents, game.outlets[0].stock)).toBe(1000000 + earned);
 	};
 	for (let day = 1; day <= 365; day++) {
-		const lines = game.outlet.stock.slice(0, 2).flatMap((row) =>
+		const lines = game.outlets[0].stock.slice(0, 2).flatMap((row) =>
 			row.quantity < 40
 				? [
 						{

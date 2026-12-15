@@ -41,6 +41,7 @@ export function readGuest(): GuestSlot {
 			game !== null &&
 			'format' in game &&
 			game.format !== FORMAT &&
+			game.format !== 4 &&
 			game.format !== 3 &&
 			game.format !== 2 &&
 			game.format !== 1

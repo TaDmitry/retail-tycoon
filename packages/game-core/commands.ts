@@ -1,8 +1,9 @@
 import { catalog } from './catalog.ts';
 import { availableBusiness, capital, safe, withdrawalLimit } from './finance.ts';
-import { isNatural, receiveStock, type Stock } from './inventory.ts';
-import { type DayEffect, type Observation, observe, settle, validReports } from './simulation.ts';
-import { type Game, record, uuid } from './state.ts';
+import { isNatural, type Outlet, receiveStock, type Stock } from './inventory.ts';
+import { develop, type Development } from './progression.ts';
+import { type DayEffect, type Observation, settle, validNewReport } from './simulation.ts';
+import { type Game, record, type TradingOutlet, uuid } from './state.ts';
 
 export const MAX_PRICE_CENTS = 100_000;
 export interface Line {
@@ -14,7 +15,9 @@ export type Intent =
 	| { kind: 'advance'; day: number }
 	| { kind: 'buy'; lines: Line[] }
 	| { kind: 'price'; productId: string; retailCents: number }
-	| { kind: 'withdraw'; amountCents: number };
+	| { kind: 'withdraw'; amountCents: number }
+	| { kind: 'upgrade' }
+	| { kind: 'open' };
 export type Command = Intent & {
 	gameId: string;
 	commandId: string;
@@ -25,12 +28,14 @@ export type Effect =
 	| DayEffect
 	| { kind: 'buy'; cashCents: number; stockCents: number; quantity: number }
 	| { kind: 'price'; previousCents: number }
-	| { kind: 'withdraw'; amountCents: number };
+	| { kind: 'withdraw' | Development; amountCents: number };
 export const failures = [
 	'changed',
 	'reuse',
 	'inconsistent',
 	'capacity',
+	'development',
+	'developmentProfit',
 	'funds',
 	'reserve',
 	'withdrawAmount',
@@ -58,11 +63,14 @@ export function isCommand(value: unknown): value is Command {
 		!uuid.test(value.commandId) ||
 		!isNatural(value.revision) ||
 		!value.revision ||
-		(value.kind === 'withdraw' ? value.outletId !== null : !isNatural(value.outletId))
+		(value.outletId === null
+			? value.kind !== 'withdraw' && value.kind !== 'advance'
+			: value.kind === 'withdraw' || !isNatural(value.outletId) || !value.outletId)
 	)
 		return false;
 	const size = Object.keys(value).length;
 	if (value.kind === 'withdraw') return size === 6 && typeof value.amountCents === 'number';
+	if (value.kind === 'upgrade' || value.kind === 'open') return size === 5;
 	if (value.kind === 'advance') return size === 6 && isNatural(value.day) && value.day > 0;
 	if (value.kind === 'buy')
 		return (
@@ -85,17 +93,27 @@ export function isCommand(value: unknown): value is Command {
 		typeof value.retailCents === 'number'
 	);
 }
-export function freeSpace(game: Game) {
-	return game.outlet.capacity - game.outlet.stock.reduce((sum, row) => sum + row.quantity, 0);
+export function freeSpace(outlet: Outlet) {
+	return outlet.capacity - outlet.stock.reduce((sum, row) => sum + row.quantity, 0);
 }
-export function quote(game: Game, lines: readonly Line[], historical = false) {
+export function quote(
+	game: Game,
+	lines: readonly Line[],
+	historical = false,
+	outlet = game.outlets[0]
+) {
 	if (!lines.length) return 'quantityError';
 	const products = new Set<string>();
 	let total = 0n,
 		quantity = 0n;
 	for (const line of lines) {
 		const product = catalog.find((p) => p.id === line.productId);
-		if (!product || products.has(line.productId)) return 'product';
+		if (
+			!product ||
+			!outlet.stock.some((row) => row.productId === line.productId) ||
+			products.has(line.productId)
+		)
+			return 'product';
 		products.add(line.productId);
 		if (!isNatural(line.quantity) || !line.quantity) return 'quantityError';
 		if (
@@ -107,16 +125,22 @@ export function quote(game: Game, lines: readonly Line[], historical = false) {
 		total += BigInt(line.quantity) * BigInt(line.unitCents);
 		quantity += BigInt(line.quantity);
 	}
-	if (quantity > BigInt(freeSpace(game))) return 'capacity';
+	if (quantity > BigInt(freeSpace(outlet))) return 'capacity';
 	if (total > BigInt(game.businessCents)) return 'funds';
 	if (game.revision >= game.rentFromRevision && total > BigInt(availableBusiness(game)))
 		return 'reserve';
 	return { quantity: safe(quantity), totalCents: safe(total) };
 }
-function purchase(game: Game, lines: Line[], historical: boolean): Outcome {
-	const order = quote(game, lines, historical);
+function withStock(game: Game, outlet: TradingOutlet, stock: Stock[]): Game['outlets'] {
+	const [first, ...others] = game.outlets;
+	const update = (existing: TradingOutlet) =>
+		existing.id === outlet.id ? { ...existing, stock } : existing;
+	return [update(first), ...others.map(update)];
+}
+function purchase(game: Game, outlet: TradingOutlet, lines: Line[], historical: boolean): Outcome {
+	const order = quote(game, lines, historical, outlet);
 	if (typeof order === 'string') return { error: order };
-	const stock = game.outlet.stock.map((row) => {
+	const stock = outlet.stock.map((row) => {
 		const line = lines.find((item) => item.productId === row.productId);
 		return line ? { ...row, ...receiveStock(row, line.quantity, line.unitCents) } : row;
 	});
@@ -124,7 +148,7 @@ function purchase(game: Game, lines: Line[], historical: boolean): Outcome {
 		game: {
 			...game,
 			businessCents: game.businessCents - order.totalCents,
-			outlet: { ...game.outlet, stock },
+			outlets: withStock(game, outlet, stock),
 		},
 		effect: {
 			kind: 'buy',
@@ -146,14 +170,14 @@ export function priceMetrics(row: Stock, cents: number) {
 		margin: Number(delta) / Number(sales),
 	};
 }
-function price(game: Game, productId: string, retailCents: number): Outcome {
+function price(game: Game, outlet: TradingOutlet, productId: string, retailCents: number): Outcome {
 	if (!isNatural(retailCents) || !retailCents || retailCents > MAX_PRICE_CENTS)
 		return { error: 'priceError' };
-	const target = game.outlet.stock.find((row) => row.productId === productId);
+	const target = outlet.stock.find((row) => row.productId === productId);
 	if (!target) return { error: 'product' };
-	const stock = game.outlet.stock.map((row) => (row === target ? { ...row, retailCents } : row));
+	const stock = outlet.stock.map((row) => (row === target ? { ...row, retailCents } : row));
 	return {
-		game: { ...game, outlet: { ...game.outlet, stock } },
+		game: { ...game, outlets: withStock(game, outlet, stock) },
 		effect: { kind: 'price', previousCents: target.retailCents },
 	};
 }
@@ -175,28 +199,51 @@ function withdraw(game: Game, amountCents: number): Outcome {
 export function execute(
 	game: Game,
 	cmd: Command,
-	historical: boolean | Observation = false
+	historical: boolean | Observation | ReadonlyMap<number, Observation> = false
 ): Outcome {
 	if (game.id !== cmd.gameId || game.revision !== cmd.revision) return { error: 'changed' };
-	if (cmd.outletId !== (cmd.kind === 'withdraw' ? null : game.outlet.id))
+	if (!isCommand(cmd)) return { error: 'changed' };
+	if (
+		cmd.kind === 'advance' &&
+		cmd.outletId !== null &&
+		(game.stage !== 'kiosk' || cmd.outletId !== game.outlets[0].id)
+	)
 		return { error: 'product' };
+	const outlet = game.outlets.find((candidate) => candidate.id === cmd.outletId);
 	if (cmd.kind === 'withdraw' && game.revision < game.rentFromRevision)
 		return { error: 'withdrawLimit' };
 	if (game.status === 'bankrupt') return { error: 'bankrupt' };
 	if (game.status === 'complete') return { error: 'finished' };
 	if (cmd.kind === 'advance' && cmd.day !== game.day) return { error: 'changed' };
 	try {
-		const result =
-			cmd.kind === 'advance'
-				? settle(game, typeof historical === 'object' ? historical : observe(game))
-				: cmd.kind === 'buy'
-					? purchase(game, cmd.lines, historical === true)
-					: cmd.kind === 'withdraw'
-						? withdraw(game, cmd.amountCents)
-						: price(game, cmd.productId, cmd.retailCents);
+		let result: Outcome;
+		switch (cmd.kind) {
+			case 'advance':
+				result = settle(game, typeof historical === 'object' ? historical : undefined);
+				break;
+			case 'upgrade':
+			case 'open':
+				result = develop(game, cmd.kind, cmd.outletId);
+				break;
+			case 'withdraw':
+				result = withdraw(game, cmd.amountCents);
+				break;
+			case 'buy':
+				if (!outlet) return { error: 'product' };
+				result = purchase(game, outlet, cmd.lines, historical === true);
+				break;
+			case 'price':
+				if (!outlet) return { error: 'product' };
+				result = price(game, outlet, cmd.productId, cmd.retailCents);
+				break;
+		}
 		if ('error' in result) return result;
-		if (cmd.kind === 'advance' && !validReports(result.game.reports)) return { error: 'overflow' };
-		capital(result.game.businessCents, result.game.outlet.stock);
+		if (cmd.kind === 'advance' && !validNewReport(result.game.reports))
+			return { error: 'overflow' };
+		capital(
+			result.game.businessCents,
+			result.game.outlets.flatMap((item) => item.stock)
+		);
 		result.game.revision = safe(BigInt(game.revision) + 1n);
 		return result;
 	} catch (error) {

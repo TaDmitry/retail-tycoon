@@ -64,9 +64,27 @@ export async function readFinance(
 					}
 				>`
 with ledger as materialized (select revision, command_id, day, outlet_id, kind, intent, result ${source}),
-effects as (
-	select l.*, item.*
-	from ledger l cross join lateral (
+day_parts as (
+	select l.revision, l.command_id, l.day, l.kind, l.intent,
+		coalesce((part #>> '{report,outletId}')::integer, l.outlet_id, 1) as outlet_id,
+		part as result, idx,
+		coalesce(sum(jsonb_array_length(part->'lines')) over (
+			partition by revision order by idx rows between unbounded preceding and 1 preceding
+		), 0) as line_offset,
+		sum(jsonb_array_length(part->'lines')) over (partition by revision) as line_count
+	from ledger l cross join lateral jsonb_array_elements(
+		case when l.kind = 'advance' then coalesce(l.result->'outlets', jsonb_build_array(l.result))
+		else '[]'::jsonb end
+	) with ordinality as parts(part, idx)
+), inputs as (
+	select revision, command_id, day, kind, intent, outlet_id, result, idx, line_offset, line_count
+	from day_parts
+	union all
+	select revision, command_id, day, kind, intent, outlet_id, result, 0, 0, 0
+	from ledger where kind <> 'advance'
+), effects as (
+	select l.*, item.*, case when kind in ('upgrade','open') then (result->>'amountCents')::numeric else 0 end as expansion
+	from inputs l cross join lateral (
 		select 'buy'::text as type, idx as ordinal, line->>'productId' as product_id,
 			(line->>'quantity')::integer as quantity, (line->>'unitCents')::numeric as unit_cents,
 			null::numeric as previous_cents, (line->>'quantity')::integer as inventory_quantity,
@@ -79,7 +97,7 @@ effects as (
 		from jsonb_array_elements(case when kind = 'buy' then intent->'lines' else '[]'::jsonb end)
 			with ordinality as lines(line, idx)
 		union all
-		select 'sale', idx, line->>0, (line->>2)::integer, (line->>3)::numeric, null,
+		select 'sale', l.line_offset + idx, line->>0, (line->>2)::integer, (line->>3)::numeric, null,
 			-(line->>2)::integer, -(line->>4)::numeric, null, null,
 			(line->>2)::numeric * (line->>3)::numeric, (line->>4)::numeric, 0,
 			(line->>2)::numeric * (line->>3)::numeric, 0, 0, 0, 0, 0
@@ -95,14 +113,18 @@ effects as (
 			(result->>'amountCents')::numeric, 0, 0, (result->>'amountCents')::numeric, 0
 		where kind = 'withdraw'
 		union all
+		select kind, 1, null, null, null, null, null, null, null, null, 0, 0, 0, 0,
+			(result->>'amountCents')::numeric, 0, 0, 0, 0
+		where kind in ('upgrade','open')
+		union all
 		select case when result #>> '{report,rent,status}' = 'paid' then 'rent' else 'unpaid' end,
-			jsonb_array_length(result->'lines') + 1, null, null, null, null, null, null,
+			l.line_count + (l.idx - 1) * 2 + 1, null, null, null, null, null, null,
 			(result #>> '{report,rent,amountCents}')::numeric, (result #>> '{report,rent,balanceCents}')::numeric,
 			0, 0, (result #>> '{report,operatingCents}')::numeric, 0,
 			(result #>> '{report,operatingCents}')::numeric, 0, (result #>> '{report,operatingCents}')::numeric, 0, 0
 		where kind = 'advance' and result->'report' ? 'rent'
 		union all
-		select 'advance', jsonb_array_length(result->'lines') + 2, null, null, null, null, null, null,
+		select 'advance', l.line_count + (l.idx - 1) * 2 + 2, null, null, null, null, null, null,
 			null, null, 0, 0, 0, 0, 0, 0, 0, 0, (result #>> '{report,purchases}')::numeric
 		where kind = 'advance'
 	) item
@@ -118,7 +140,7 @@ effects as (
 		'type', type, 'productId', product_id, 'quantity', quantity, 'unitCents', unit_cents,
 		'previousCents', previous_cents, 'inventoryQuantity', inventory_quantity, 'inventoryCents', inventory_cents,
 		'requiredCents', required_cents, 'balanceCents', balance_cents,
-		'revenue', revenue, 'costOfGoods', "costOfGoods", 'operating', operating, 'inflow', inflow,
+		'revenue', revenue, 'costOfGoods', "costOfGoods", 'operating', operating, 'expansion', expansion, 'inflow', inflow,
 		'outflow', outflow, 'purchased', purchased, 'rent', rent, 'withdrawn', withdrawn, 'purchases', purchases
 	)) || jsonb_build_object('outletId', outlet_id) as operation
 	from filtered order by ${order} limit ${pageSize} offset ${(filter.page - 1) * pageSize}

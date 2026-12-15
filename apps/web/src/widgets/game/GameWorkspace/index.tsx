@@ -1,6 +1,12 @@
 'use client';
 
-import { type Command, type Game, type Intent, matches } from '@retail-tycoon/game-core';
+import {
+	campaignRentDay,
+	type Command,
+	type Game,
+	type Intent,
+	matches,
+} from '@retail-tycoon/game-core';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
@@ -18,6 +24,7 @@ import { Finance } from './Finance';
 import styles from './GameWorkspace.module.scss';
 import { Inventory } from './Inventory';
 import { moneyFormatter } from './money';
+import { Progression } from './Progression';
 import { type Controls, Purchases } from './Trade';
 
 export function GameWorkspace({
@@ -34,10 +41,14 @@ export function GameWorkspace({
 	locale: string;
 }) {
 	const [section, setSection] = useState<
-		'overview' | 'inventory' | 'purchases' | 'journal' | 'finances'
+		'overview' | 'inventory' | 'purchases' | 'journal' | 'finances' | 'progression'
 	>('overview');
 	const [selectedDay, setSelectedDay] = useState<number>();
 	const [game, setGame] = useState<Game | null>();
+	const [selected, selectOutlet] = useState<{ gameId: string; outletId: number }>();
+	const outlet =
+		game?.outlets.find((item) => selected?.gameId === game.id && item.id === selected.outletId) ??
+		game?.outlets[0];
 	useEffect(() => {
 		function restore(event: PageTransitionEvent) {
 			if (event.persisted) window.location.reload();
@@ -61,6 +72,7 @@ export function GameWorkspace({
 			window.removeEventListener('pageshow', restore);
 		};
 	}, [mode]);
+	const nextRentDay = game && outlet ? campaignRentDay(game, outlet.rent) : null;
 	const labels = copy.game;
 	const money = moneyFormatter(locale);
 	const [busy, setBusy] = useState(false);
@@ -99,7 +111,14 @@ export function GameWorkspace({
 				...intent,
 				gameId: game.id,
 				revision: game.revision,
-				outletId: intent.kind === 'withdraw' ? null : game.outlet.id,
+				outletId:
+					intent.kind === 'withdraw' || intent.kind === 'advance'
+						? null
+						: intent.kind === 'open'
+							? 2
+							: intent.kind === 'upgrade'
+								? game.outlets[0].id
+								: (outlet?.id ?? game.outlets[0].id),
 				commandId: crypto.randomUUID(),
 			};
 			if (last.current && matches(last.current, { ...cmd, commandId: last.current.commandId }))
@@ -146,7 +165,7 @@ export function GameWorkspace({
 				</nav>
 			</header>
 			<main className={styles.main}>
-				{game ? (
+				{game && outlet ? (
 					<>
 						<div className={styles.toolbar}>
 							<strong>{mode === 'guest' ? labels.guestMode : labels.accountMode}</strong>
@@ -177,28 +196,69 @@ export function GameWorkspace({
 							)}
 						</div>
 						{lastAction === 'advance' && controls.feedback}
+						{game.outlets.length > 1 && (
+							<div className={styles.filters}>
+								<label>
+									{labels.activeOutlet}
+									<select
+										value={outlet.id}
+										disabled={busy}
+										onChange={(event) => {
+											selectOutlet({
+												gameId: game.id,
+												outletId: Number(event.currentTarget.value),
+											});
+											controls.clear();
+										}}
+									>
+										{game.outlets.map((item) => (
+											<option
+												key={item.id}
+												value={item.id}
+											>
+												{labels[item.type]} {item.id}
+											</option>
+										))}
+									</select>
+								</label>
+							</div>
+						)}
 						<nav
 							aria-label={labels.sections}
 							className={styles.navigation}
 						>
-							{(['overview', 'purchases', 'inventory', 'journal', 'finances'] as const).map(
-								(item) => (
-									<Button
-										key={item}
-										text={labels[item]}
-										disabled={busy || (game.status !== 'active' && item === 'purchases')}
-										aria-pressed={section === item}
-										onClick={() => {
-											controls.clear();
-											setSection(item);
-											setSelectedDay(undefined);
-										}}
-									/>
-								)
-							)}
+							{(
+								[
+									'overview',
+									'purchases',
+									'inventory',
+									'journal',
+									'finances',
+									'progression',
+								] as const
+							).map((item) => (
+								<Button
+									key={item}
+									text={labels[item]}
+									disabled={busy || (game.status !== 'active' && item === 'purchases')}
+									aria-pressed={section === item}
+									onClick={() => {
+										controls.clear();
+										setSection(item);
+										setSelectedDay(undefined);
+									}}
+								/>
+							))}
 						</nav>
 						{success && <strong role='status'>{labels[success]}</strong>}
-						{section === 'finances' ? (
+						{section === 'progression' ? (
+							<Progression
+								game={game}
+								copy={labels}
+								locale={locale}
+								controls={controls}
+							/>
+						) : section === 'finances' ? (
 							<Finance
 								game={game}
 								mode={mode}
@@ -216,6 +276,8 @@ export function GameWorkspace({
 							/>
 						) : section === 'purchases' ? (
 							<Purchases
+								key={outlet.id}
+								outlet={outlet}
 								game={game}
 								copy={labels}
 								locale={locale}
@@ -224,13 +286,15 @@ export function GameWorkspace({
 						) : section === 'inventory' ? (
 							<Inventory
 								controls={controls}
-								outlet={game.outlet}
+								key={outlet.id}
+								outlet={outlet}
 								copy={labels}
 								locale={locale}
 							/>
 						) : (
 							<>
 								<Kiosk
+									outlet={outlet}
 									game={game}
 									copy={labels}
 									locale={locale}
@@ -246,7 +310,21 @@ export function GameWorkspace({
 									</div>
 									<div>
 										<dt>{labels.outlet}</dt>
-										<dd>{labels[game.outlet.tenure]}</dd>
+										<dd>
+											{labels[outlet.type]} · {labels[outlet.tenure]}
+										</dd>
+									</div>
+									<div>
+										<dt>{labels.finance.nextRent}</dt>
+										<dd>
+											{nextRentDay === null
+												? labels.finance.noPayment
+												: money(outlet.rent.amountCents) +
+													' · ' +
+													labels.day +
+													' ' +
+													String(nextRentDay)}
+										</dd>
 									</div>
 								</dl>
 							</>
