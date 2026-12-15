@@ -1,5 +1,5 @@
 import { catalog } from './catalog.ts';
-import { profit, safe } from './finance.ts';
+import { profit, type RentPayment, safe } from './finance.ts';
 import { isNatural, issueStock, KIOSK_CAPACITY } from './inventory.ts';
 import type { Game } from './state.ts';
 
@@ -16,6 +16,9 @@ export interface Report {
 	grossCents: number;
 	cashCents: number;
 	endingUnits: number;
+	rent?: RentPayment;
+	operatingCents?: number;
+	netCents?: number;
 }
 export interface Observation {
 	visitors: number;
@@ -118,13 +121,31 @@ export function settle(game: Game, observation: Observation) {
 		cashCents: revenueCents,
 		endingUnits,
 	};
+	const cash = safe(BigInt(game.businessCents) + revenue);
+	const rent = game.outlet.rent;
+	const due = game.revision >= game.rentFromRevision && game.day === rent.nextDay;
+	const unpaid = due && cash < rent.amountCents;
+	if (due) {
+		report.rent = {
+			amountCents: rent.amountCents,
+			balanceCents: cash,
+			status: unpaid ? 'unpaid' : 'paid',
+		};
+		report.operatingCents = unpaid ? 0 : rent.amountCents;
+		report.netCents = profit(revenueCents, costCents, report.operatingCents).netCents;
+		report.cashCents -= report.operatingCents;
+	}
 	const effect: DayEffect = { kind: 'advance', report, lines };
 	const result: Game = {
 		...game,
-		outlet: { ...game.outlet, stock },
-		businessCents: safe(BigInt(game.businessCents) + revenue),
-		day: Math.min(game.day + 1, game.start.campaignDays),
-		status: game.day === game.start.campaignDays ? 'complete' : 'active',
+		outlet: {
+			...game.outlet,
+			stock,
+			rent: due && !unpaid ? { ...rent, nextDay: rent.nextDay + rent.period } : rent,
+		},
+		businessCents: cash - (report.operatingCents ?? 0),
+		day: unpaid ? game.day : Math.min(game.day + 1, game.start.campaignDays),
+		status: unpaid ? 'bankrupt' : game.day === game.start.campaignDays ? 'complete' : 'active',
 		reports: [...game.reports, report],
 	};
 	return { game: result, effect };
@@ -135,9 +156,11 @@ export function validReports(reports: unknown): reports is Report[] {
 	let revenue = 0n,
 		cost = 0n;
 	for (const [index, item] of (reports as unknown[]).entries()) {
-		if (typeof item !== 'object' || !item || Array.isArray(item) || Object.keys(item).length !== 12)
-			return false;
+		if (typeof item !== 'object' || !item || Array.isArray(item)) return false;
 		const r = item as Report;
+		const rent = r.rent;
+		if (rent ? Object.keys(item).length !== 15 : Object.keys(item).length !== 12) return false;
+		if (importedRentInvalid(r, index === reports.length - 1)) return false;
 		if (
 			r.day !== index + 1 ||
 			!isNatural(r.visitors) ||
@@ -157,7 +180,7 @@ export function validReports(reports: unknown): reports is Report[] {
 			r.endingUnits + r.sold > KIOSK_CAPACITY ||
 			!isNatural(r.revenueCents) ||
 			r.revenueCents < r.sold ||
-			r.cashCents !== r.revenueCents ||
+			r.cashCents !== r.revenueCents - (r.operatingCents ?? 0) ||
 			!isNatural(r.costCents) ||
 			r.grossCents !== r.revenueCents - r.costCents ||
 			(!r.sold && (r.revenueCents || r.costCents))
@@ -167,4 +190,27 @@ export function validReports(reports: unknown): reports is Report[] {
 		cost += BigInt(r.costCents);
 	}
 	return revenue <= BigInt(Number.MAX_SAFE_INTEGER) && cost <= BigInt(Number.MAX_SAFE_INTEGER);
+}
+
+function importedRentInvalid(report: Report, last: boolean) {
+	const rent = report.rent;
+	if (!rent)
+		return (
+			Object.hasOwn(report, 'rent') ||
+			Object.hasOwn(report, 'operatingCents') ||
+			Object.hasOwn(report, 'netCents')
+		);
+	const operating = rent.status === 'paid' ? rent.amountCents : 0;
+	return (
+		typeof rent !== 'object' ||
+		Object.keys(rent).length !== 3 ||
+		!isNatural(rent.amountCents) ||
+		!rent.amountCents ||
+		!isNatural(rent.balanceCents) ||
+		rent.balanceCents < report.revenueCents ||
+		rent.status !== (rent.balanceCents < rent.amountCents ? 'unpaid' : 'paid') ||
+		report.operatingCents !== operating ||
+		(!last && rent.status === 'unpaid') ||
+		report.netCents !== report.grossCents - operating
+	);
 }

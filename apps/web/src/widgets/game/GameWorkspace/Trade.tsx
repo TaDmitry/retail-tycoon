@@ -1,4 +1,5 @@
 import {
+	availableBusiness,
 	averageCostCents,
 	catalog,
 	freeSpace,
@@ -8,6 +9,7 @@ import {
 	priceMetrics,
 	type Product,
 	quote,
+	reservedRent,
 	type Stock,
 } from '@retail-tycoon/game-core';
 import { type ReactNode, useState } from 'react';
@@ -20,6 +22,7 @@ import { moneyFormatter } from './money';
 
 export interface Controls {
 	busy: boolean;
+	pending: boolean;
 	feedback: ReactNode;
 	submit: (intent: Intent, done: () => void) => void;
 	clear: () => void;
@@ -70,6 +73,10 @@ export function Purchases({ game, copy, locale, controls }: { game: Game } & Tra
 			<h2 id='purchase-title'>
 				{copy.purchases} · {copy.rented}
 			</h2>
+			<p>
+				{copy.balance} {money(game.businessCents)} · {copy.finance.reserved}{' '}
+				{money(reservedRent(game))} · {copy.finance.available} {money(availableBusiness(game))}
+			</p>
 			<div className={styles.orderBody}>
 				<ul className={styles.items}>
 					{items.map(({ product, value, quantity, invalid }) => (

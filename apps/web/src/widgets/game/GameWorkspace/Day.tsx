@@ -119,10 +119,24 @@ export function Journal({
 			<dl className={styles.metrics}>
 				{(['revenueCents', 'costCents', 'grossCents', 'cashCents'] as const).map((key) => (
 					<div key={key}>
-						<dt>{copy[key]}</dt>
+						<dt>{key === 'cashCents' ? copy.finance.dayCash : copy[key]}</dt>
 						<dd>{money(report[key])}</dd>
 					</div>
 				))}
+				<div>
+					<dt>{copy.finance.operating}</dt>
+					<dd>{money(report.operatingCents ?? 0)}</dd>
+				</div>
+				<div>
+					<dt>{copy.finance.net}</dt>
+					<dd>{money(report.netCents ?? report.grossCents)}</dd>
+				</div>
+				{report.rent && (
+					<div>
+						<dt>{report.rent.status === 'paid' ? copy.finance.rent : copy.finance.unpaid}</dt>
+						<dd>{money(report.rent.amountCents)}</dd>
+					</div>
+				)}
 				{(
 					['visitors', 'buyers', 'purchases', 'sold', 'demand', 'unmet', 'endingUnits'] as const
 				).map((key) => (
@@ -132,6 +146,11 @@ export function Journal({
 					</div>
 				))}
 			</dl>
+			{report.rent?.status === 'unpaid' && (
+				<p role='status'>
+					{copy.bankrupt} {copy.finance.balanceAtPayment} {money(report.rent.balanceCents)}.
+				</p>
+			)}
 		</section>
 	);
 }

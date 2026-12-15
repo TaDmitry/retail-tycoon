@@ -8,9 +8,10 @@ import {
 	HttpException,
 	Inject,
 	Post,
+	Query,
 	Req,
 } from '@nestjs/common';
-import { createGame, isCommand, snapshot } from '@retail-tycoon/game-core';
+import { createGame, isCommand, operationTypes, snapshot } from '@retail-tycoon/game-core';
 import type { Request } from 'express';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -18,12 +19,26 @@ import { z } from 'zod';
 import { DATABASE, type Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError } from '../../platform/errors/transport-error.js';
 import { AuthService } from '../auth/auth.service.js';
+import { readFinance } from './finance.js';
 import { applyCommand, readSaved } from './ledger.js';
 
 const command = z.union([
 	z.strictObject({ kind: z.literal('start') }),
 	z.strictObject({ kind: z.literal('replace'), saveVersion: z.string().min(1).max(64) }),
 ]);
+
+const financeQuery = z
+	.strictObject({
+		version: z.string().min(1).max(64),
+		from: z.coerce.number().int().min(1).max(365),
+		to: z.coerce.number().int().min(1).max(365),
+		scope: z.union([z.enum(['all', 'business']), z.coerce.number().int().min(1).max(2147483647)]),
+		type: z.enum(['all', ...operationTypes]),
+		query: z.string().max(100),
+		order: z.enum(['newest', 'oldest']),
+		page: z.coerce.number().int().min(1).max(1000000),
+	})
+	.refine((filter) => filter.from <= filter.to);
 
 @Controller('api/v1/game')
 export class GameController {
@@ -46,6 +61,14 @@ export class GameController {
 		} catch (cause) {
 			throw new DatabaseUnavailableError('Cannot load game', { cause });
 		}
+	}
+
+	@Get('finance')
+	async finances(@Req() request: Request, @Query() input: unknown) {
+		const { id } = await this.owner(request);
+		const filter = financeQuery.safeParse(input);
+		if (!filter.success) throw new BadRequestException();
+		return readFinance(this.db, id, filter.data.version, filter.data);
 	}
 
 	@Post()

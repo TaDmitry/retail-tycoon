@@ -1,0 +1,263 @@
+import { catalog } from './catalog.ts';
+import { availableBusiness, reservedRent, withdrawalLimit } from './finance.ts';
+import type { Reconciliation, VerifiedCommand } from './history.ts';
+import type { Game } from './state.ts';
+
+export const operationNames = {
+	buy: { ru: 'Закупка товара', en: 'Stock purchase' },
+	sale: { ru: 'Продажа товара', en: 'Product sale' },
+	price: { ru: 'Изменение цены', en: 'Price change' },
+	rent: { ru: 'Оплата аренды', en: 'Rent payment' },
+	unpaid: { ru: 'Неоплаченная аренда', en: 'Unpaid rent' },
+	withdraw: { ru: 'Личный вывод', en: 'Personal withdrawal' },
+	advance: { ru: 'Проведение дня', en: 'Day closing' },
+} as const;
+export type OperationType = keyof typeof operationNames;
+export const operationTypes = Object.keys(operationNames) as OperationType[];
+export const sourceByType = {
+	buy: 'manual',
+	price: 'manual',
+	withdraw: 'manual',
+	sale: 'simulation',
+	advance: 'simulation',
+	rent: 'contract',
+	unpaid: 'contract',
+} as const;
+export const contributionFields = [
+	'revenue',
+	'costOfGoods',
+	'operating',
+	'inflow',
+	'outflow',
+	'purchased',
+	'rent',
+	'withdrawn',
+	'purchases',
+] as const;
+export type Contribution = Record<(typeof contributionFields)[number], number>;
+type Totals = Record<keyof Contribution, string>;
+export interface FinanceTotals extends Totals {
+	gross: string;
+	net: string;
+	average: string | null;
+}
+export interface Operation extends Partial<Contribution> {
+	id: string;
+	commandId: string;
+	revision: number;
+	order: number;
+	day: number;
+	outletId: number | null;
+	type: OperationType;
+	productId?: string;
+	quantity?: number;
+	unitCents?: number;
+	previousCents?: number;
+	inventoryQuantity?: number;
+	inventoryCents?: number;
+	requiredCents?: number;
+	balanceCents?: number;
+}
+
+export const pageSize = 25;
+export interface FinanceFilter {
+	from: number;
+	to: number;
+	scope: 'all' | 'business' | number;
+	type: 'all' | OperationType;
+	query: string;
+	order: 'newest' | 'oldest';
+	page: number;
+}
+export const defaultFilter: FinanceFilter = {
+	from: 1,
+	to: 365,
+	scope: 'all',
+	type: 'all',
+	query: '',
+	order: 'newest',
+	page: 1,
+};
+export interface FinanceView {
+	version: string;
+	current: ReturnType<typeof currentFinances> | null;
+	total: FinanceTotals | null;
+	period: FinanceTotals | null;
+	filtered: FinanceTotals | null;
+	count: number;
+	operations: Operation[];
+	audit: Reconciliation;
+}
+
+export function searchTerms(query: string) {
+	const term = query.trim().toLowerCase();
+	return {
+		term,
+		products: catalog
+			.filter(
+				(product) =>
+					product.id.includes(term) ||
+					Object.values(product.name).some((name) => name.toLowerCase().includes(term))
+			)
+			.map((product) => product.id),
+		types: operationTypes.filter((type) =>
+			Object.values(operationNames[type]).some((label) => label.toLowerCase().includes(term))
+		),
+	};
+}
+
+const zeroContribution = Object.fromEntries(
+	contributionFields.map((field) => [field, 0])
+) as Contribution;
+
+export function operationRows({
+	commandId,
+	day,
+	revision,
+	outletId,
+	intent,
+	result,
+}: VerifiedCommand): Operation[] {
+	const row = (type: OperationType, order: number): Operation => ({
+		...zeroContribution,
+		id: commandId + ':' + String(order),
+		commandId,
+		revision,
+		day,
+		outletId,
+		type,
+		order,
+	});
+	if (intent.kind === 'buy' && result.kind === 'buy')
+		return intent.lines.map(({ productId, quantity, unitCents }, index) => {
+			const cost = Number(BigInt(quantity) * BigInt(unitCents));
+			return {
+				...row('buy', index + 1),
+				productId,
+				quantity,
+				unitCents,
+				inventoryQuantity: quantity,
+				inventoryCents: cost,
+				outflow: cost,
+				purchased: cost,
+			};
+		});
+	if (intent.kind === 'price' && result.kind === 'price')
+		return [
+			{
+				...row('price', 1),
+				productId: intent.productId,
+				unitCents: intent.retailCents,
+				previousCents: result.previousCents,
+			},
+		];
+	if (result.kind === 'withdraw')
+		return [{ ...row('withdraw', 1), outflow: result.amountCents, withdrawn: result.amountCents }];
+	if (result.kind === 'advance') {
+		const rows = result.lines.flatMap(([productId, , quantity, unitCents, costOfGoods], index) => {
+			if (!quantity) return [];
+			const revenue = Number(BigInt(quantity) * BigInt(unitCents));
+			return [
+				{
+					...row('sale', index + 1),
+					productId,
+					quantity,
+					unitCents,
+					inventoryQuantity: -quantity,
+					inventoryCents: -costOfGoods,
+					revenue,
+					inflow: revenue,
+					costOfGoods,
+				},
+			];
+		});
+		const { report } = result;
+		const operations: Operation[] = rows;
+		if (report.rent) {
+			const { amountCents, balanceCents, status } = report.rent;
+			const paid = status === 'paid' ? amountCents : 0;
+			operations.push({
+				...row(status === 'paid' ? 'rent' : 'unpaid', result.lines.length + 1),
+				requiredCents: amountCents,
+				balanceCents,
+				outflow: paid,
+				rent: paid,
+				operating: paid,
+			});
+		}
+		operations.push({ ...row('advance', result.lines.length + 2), purchases: report.purchases });
+		return operations;
+	}
+	return [];
+}
+
+export function finishTotals(totals: Totals): FinanceTotals {
+	const revenue = BigInt(totals.revenue);
+	const gross = revenue - BigInt(totals.costOfGoods);
+	const purchases = BigInt(totals.purchases);
+	return {
+		...totals,
+		gross: String(gross),
+		net: String(gross - BigInt(totals.operating)),
+		average: purchases > 0n ? String((revenue + purchases / 2n) / purchases) : null,
+	};
+}
+export function sumOperations(operations: Operation[]) {
+	const totals = Object.fromEntries(
+		contributionFields.map((field) => [
+			field,
+			String(operations.reduce((total, row) => total + BigInt(row[field] ?? 0), 0n)),
+		])
+	) as Totals;
+	return finishTotals(totals);
+}
+export function currentFinances(game: Game) {
+	const inventory = game.outlet.stock.reduce((sum, row) => sum + BigInt(row.totalCostCents), 0n);
+	return {
+		business: String(game.businessCents),
+		personal: String(game.personalCents),
+		reserved: String(reservedRent(game)),
+		available: String(availableBusiness(game)),
+		inventory: String(inventory),
+		capital: String(inventory + BigInt(game.businessCents)),
+		limit: String(withdrawalLimit(game)),
+		nextRent: reservedRent(game) ? game.outlet.rent.nextDay : null,
+	};
+}
+export function localFinance(
+	game: Game,
+	commands: VerifiedCommand[],
+	audit: Reconciliation,
+	filter: FinanceFilter
+): FinanceView {
+	const ops = commands.flatMap(operationRows);
+	const period = ops.filter(
+		(row) =>
+			row.day >= filter.from &&
+			row.day <= filter.to &&
+			(filter.scope === 'all' ||
+				row.outletId === (filter.scope === 'business' ? null : filter.scope))
+	);
+	const { term, products, types } = searchTerms(filter.query);
+	const filtered = period.filter(
+		(row) =>
+			(filter.type === 'all' || filter.type === row.type) &&
+			(!term ||
+				row.id.toLowerCase().includes(term) ||
+				types.includes(row.type) ||
+				(row.productId !== undefined && products.includes(row.productId)))
+	);
+	if (filter.order === 'newest') filtered.reverse();
+	const offset = (filter.page - 1) * pageSize;
+	const verified = audit.status === 'balanced' || audit.status === 'limited';
+	return {
+		version: game.id + ':' + String(game.revision),
+		current: verified ? currentFinances(game) : null,
+		total: verified ? sumOperations(ops) : null,
+		period: verified ? sumOperations(period) : null,
+		filtered: verified ? sumOperations(filtered) : null,
+		count: filtered.length,
+		operations: filtered.slice(offset, offset + pageSize),
+		audit,
+	};
+}

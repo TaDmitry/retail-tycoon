@@ -4,11 +4,17 @@ import { test } from 'node:test';
 
 import {
 	type Command,
+	defaultFilter,
 	execute,
+	type FinanceFilter,
+	type FinanceView,
 	type Game,
 	isGame,
+	localFinance,
+	reconcile,
 	snapshot,
 	version,
+	withdrawalLimit,
 } from '@retail-tycoon/game-core';
 import { sql } from 'kysely';
 import { Pool } from 'pg';
@@ -184,7 +190,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	};
 	await race(start);
 	const original = await readGame(sessionCookie);
-	const { reports, opening, ...legacyBase } = original;
+	const { reports, opening, rentFromRevision, ...legacyBase } = original;
 	const legacy = {
 		...legacyBase,
 		operations: [],
@@ -223,13 +229,18 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	assert.deepEqual(await readGame(sessionCookie), next);
 	assert.deepEqual(await readGame(otherCookie), independent);
 	// Seed the exact STAGE-04 JSONB shape with an existing balance, inventory and price.
-	const { opening: freshOpening, ...freshState } = snapshot(next);
+	const {
+		opening: freshOpening,
+		rentFromRevision: nextRentFromRevision,
+		outlet: { rent, ...kiosk },
+		...freshState
+	} = snapshot(next);
 	const openingPosition = {
 		revision: 11,
 		businessCents: 996_000,
 		personalCents: 1700,
 		outlet: {
-			...next.outlet,
+			...kiosk,
 			stock: next.outlet.stock.map((row) =>
 				row.productId === 'bread'
 					? { ...row, quantity: 40, totalCostCents: 4000, retailCents: 137 }
@@ -247,7 +258,13 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 				state: unknown;
 			}>`select state from retail_tycoon.game where owner_id=${initialOwner.id}`.execute(migration)
 		).rows[0]?.state;
-	const converted = { ...next, ...openingPosition, opening: openingPosition };
+	const converted = {
+		...next,
+		...openingPosition,
+		outlet: { ...openingPosition.outlet, rent },
+		rentFromRevision: openingPosition.revision,
+		opening: openingPosition,
+	};
 	next = await readGame(sessionCookie);
 	assert.deepEqual(next, converted);
 	assert.deepEqual(await storedState(), legacyV2);
@@ -363,10 +380,203 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	assert.equal(next.reports.length, 2);
 	assert.deepEqual(await (await post(winnerDay)).json(), { game: next });
 	assert.equal((await ledger()).length, 4);
+	const financePath = (game: Game, filter: Partial<FinanceFilter> = {}) => {
+		const params = new URLSearchParams({ version: version(game) });
+		for (const [key, value] of Object.entries({ ...defaultFilter, ...filter }))
+			params.set(key, String(value));
+		return gamePath + '/finance?' + params.toString();
+	};
+	const finance = async (filter: Partial<FinanceFilter> = {}) => {
+		const response = await request(financePath(next, filter), { cookie: sessionCookie });
+		assert.equal(response.status, 200);
+		return (await response.json()) as FinanceView;
+	};
+	const accept = async (cmd: Command) => {
+		const response = await post(cmd);
+		assert.equal(response.status, 201);
+		next = ((await response.json()) as { game: Game }).game;
+	};
+	assert.equal((await request(financePath(next))).status, 401);
+	assert.equal((await request(financePath(next), { cookie: otherCookie })).status, 412);
+	assert.equal(
+		(await request(financePath(next) + '&userId=' + otherOwner.id, { cookie: sessionCookie }))
+			.status,
+		400
+	);
+	assert.equal((await finance()).audit.status, 'limited');
+	await accept({ ...intent(next), kind: 'price', productId: 'bread', retailCents: 125 });
+	for (let day = 3; day < 30; day++) {
+		await accept({
+			...intent(next),
+			kind: 'buy',
+			lines: [{ productId: 'bread', quantity: 25, unitCents: 100 }],
+		});
+		await accept({ ...intent(next), kind: 'advance', day: next.day });
+	}
+	assert(withdrawalLimit(next) >= 2);
+	const writeSnapshot = async (state: ReturnType<typeof snapshot>) => {
+		await sql`update retail_tycoon.game set state=${JSON.stringify(state)}::jsonb
+			where owner_id=${initialOwner.id}`.execute(migration);
+	};
+	const writeIntent = async (commandId: string, intentValue: object) => {
+		await sql`update retail_tycoon.ledger set intent=${JSON.stringify(intentValue)}::jsonb
+			where owner_id=${initialOwner.id} and game_id=${next.id} and command_id=${commandId}`.execute(
+			migration
+		);
+	};
+
+	await context.test(
+		'keeps financial diagnostics available for a malformed purchase record',
+		async () => {
+			const laterBuy = (await ledger()).findLast((row) => row.kind === 'buy');
+			assert(laterBuy);
+			const original = laterBuy.intent as Command;
+			await writeIntent(laterBuy.command_id, { ...original, lines: {} });
+			try {
+				await assert.rejects(
+					sql`select jsonb_array_elements(intent->'lines') from retail_tycoon.ledger
+				where owner_id=${initialOwner.id} and game_id=${next.id} and command_id=${laterBuy.command_id}`.execute(
+						migration
+					),
+					{ code: '22023' }
+				);
+				const view = await finance({ order: 'oldest' });
+				assert.equal(view.audit.status, 'mismatch');
+				assert(view.audit.differences.some((row) => row.field.startsWith('operation.')));
+				assert(view.operations.some((row) => row.commandId === paid.commandId));
+				const excluded = await finance({ query: laterBuy.command_id });
+				assert.equal(excluded.count, 0);
+				assert.equal(excluded.audit.status, 'mismatch');
+				assert.equal(view.current, null);
+				assert.equal(view.total, null);
+				assert.equal(view.period, null);
+				assert.equal(view.filtered, null);
+				assert.deepEqual(await readGame(sessionCookie), next);
+			} finally {
+				await writeIntent(laterBuy.command_id, original);
+			}
+		}
+	);
+
+	await context.test(
+		'blocks new commands after a price-only difference without changing the save',
+		async () => {
+			const before = snapshot(next);
+			const item = next.outlet.stock[0];
+			assert(item);
+			const stock = [{ ...item, retailCents: item.retailCents + 1 }, ...next.outlet.stock.slice(1)];
+			const changed = { ...before, outlet: { ...before.outlet, stock } };
+			await writeSnapshot(changed);
+			const existing = await ledger();
+			try {
+				const view = await finance();
+				assert.equal(view.audit.status, 'mismatch');
+				assert(
+					view.audit.differences.some(
+						(row) =>
+							row.field === 'retailPrice' && row.productId === item.productId && row.delta === '1'
+					)
+				);
+				const current = await readGame(sessionCookie);
+				assert.equal(current.businessCents, next.businessCents);
+				assert.equal(current.personalCents, next.personalCents);
+				assert.deepEqual(
+					current.outlet.stock.map((row) => row.totalCostCents),
+					next.outlet.stock.map((row) => row.totalCostCents)
+				);
+				assert.deepEqual(snapshot(current), changed);
+				assert.equal((await post(paid)).status, 201);
+				assert.equal((await post({ ...paid, revision: next.revision })).status, 422);
+				const commands: Command[] = [
+					{
+						...intent(next),
+						kind: 'buy',
+						lines: [{ productId: 'bread', quantity: 1, unitCents: 100 }],
+					},
+					{ ...intent(next), kind: 'price', productId: 'bread', retailCents: 127 },
+					{ ...intent(next), kind: 'withdraw', outletId: null, amountCents: 1 },
+					{ ...intent(next), kind: 'advance', day: next.day },
+				];
+				for (const cmd of commands) {
+					const response = await post(cmd);
+					assert.equal(response.status, 422, cmd.kind);
+					assert.equal(((await response.json()) as { code: string }).code, 'inconsistent');
+				}
+				assert.deepEqual(await storedState(), changed);
+				assert.deepEqual(await ledger(), existing);
+			} finally {
+				// Only the fixture can have extra rows when this test runs against the original code.
+				await sql`delete from retail_tycoon.ledger where owner_id=${initialOwner.id}
+				and game_id=${next.id} and revision > ${next.revision}`.execute(migration);
+				await writeSnapshot(before);
+			}
+		}
+	);
+	const draw = {
+		...intent(next),
+		kind: 'withdraw',
+		outletId: null,
+		amountCents: 1,
+	} satisfies Command;
+	await compete(draw);
+	const competingBuy = {
+		...intent(next),
+		kind: 'buy',
+		lines: [{ productId: 'bread', quantity: 1, unitCents: 100 }],
+	} satisfies Command;
+	const competingDraw = { ...draw, ...intent(next), outletId: null } satisfies Command;
+	const parallel = await Promise.all([post(competingBuy), post(competingDraw)]);
+	assert.deepEqual(parallel.map((item) => item.status).sort(), [201, 412]);
+	next = await readGame(sessionCookie);
+	const closing = { ...intent(next), kind: 'advance', day: 30 } satisfies Command;
+	await rollback(closing);
+	const closeWinner = await compete(closing);
+	assert.equal(next.reports.at(-1)?.rent?.status, 'paid');
+	assert.equal(next.reports.at(-1)?.operatingCents, 30000);
+	assert.deepEqual(await (await post(closeWinner)).json(), { game: next });
+	const records = (await ledger()).map((row) => ({
+		...row,
+		commandId: row.command_id,
+		outletId: row.outlet_id,
+	}));
+	const replay = reconcile(next, records);
+	for (const filter of [
+		defaultFilter,
+		{ ...defaultFilter, page: 2 },
+		{ ...defaultFilter, query: 'Хлеб', from: 5, to: 30, scope: 1, order: 'oldest' },
+		{ ...defaultFilter, query: 'bread', page: 2 },
+		{ ...defaultFilter, scope: 'business' },
+		{ ...defaultFilter, query: closeWinner.commandId },
+	] satisfies FinanceFilter[]) {
+		assert.deepEqual(
+			await finance(filter),
+			localFinance(next, replay.commands, replay.audit, filter)
+		);
+	}
+	assert((await finance({ query: 'bread' })).count > 50);
+	assert.equal((await finance({ query: 'rent payment' })).filtered?.rent, '30000');
+	assert.equal((await finance({ scope: 1 })).period?.withdrawn, '0');
+	assert.equal((await finance({ query: "'%" })).count, 0);
+	const stateBeforeTampering = JSON.stringify(snapshot(next));
+	const changedCash = JSON.stringify({ ...snapshot(next), businessCents: next.businessCents + 1 });
+	await sql`update retail_tycoon.game set state=${changedCash}::jsonb where owner_id=${initialOwner.id}`.execute(
+		migration
+	);
+	assert.equal((await finance({ query: 'missing-product' })).audit.status, 'mismatch');
+	assert(
+		(await finance()).audit.differences.some(
+			(row) => row.field === 'businessCents' && row.delta === '1'
+		)
+	);
+	await sql`update retail_tycoon.game set state=${stateBeforeTampering}::jsonb where owner_id=${initialOwner.id}`.execute(
+		migration
+	);
+
 	const outage = context.mock.method(Pool.prototype, 'connect', () => {
 		throw new Error('unavailable');
 	});
 	try {
+		assert.equal((await request(financePath(next), { cookie: sessionCookie })).status, 503);
 		assert.equal((await post(paid)).status, 503);
 	} finally {
 		outage.mock.restore();
@@ -380,7 +590,11 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	base = (await app.getUrl()) + '/internal/auth/';
 	assert.deepEqual(await readGame(sessionCookie), next);
 	assert.deepEqual(await ledger(), journalBeforeRestart);
+	assert.equal((await finance()).total?.rent, '30000');
 
+	await writeIntent(paid.commandId, { ...paid, lines: {} });
+	assert.equal((await finance()).audit.status, 'mismatch');
+	assert.equal((await post({ kind: 'replace', saveVersion: version(independent) })).status, 412);
 	assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
 	assert.equal((await post(paid)).status, 412);
 	assert.deepEqual(await ledger(), []);

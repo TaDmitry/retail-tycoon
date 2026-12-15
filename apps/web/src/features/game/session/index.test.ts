@@ -33,7 +33,7 @@ it('allows only the common starting position, rejects extra keys and stale guest
 		{ operations: [1] },
 		{ id: 'bad' },
 		{ start: {} },
-		{ format: 4 },
+		{ format: 5 },
 	])
 		expect(isGame({ ...game, ...patch })).toBe(false);
 	sessionStorage.setItem('retail.guest', encodeGuest(game, []));
@@ -104,7 +104,7 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 	const id = crypto.randomUUID(),
 		seed = crypto.randomUUID();
 	const current = createGame(id, seed);
-	const { reports, opening, ...legacyBase } = current;
+	const { reports, opening, rentFromRevision, ...legacyBase } = current;
 	const legacy = {
 		...legacyBase,
 		operations: [],

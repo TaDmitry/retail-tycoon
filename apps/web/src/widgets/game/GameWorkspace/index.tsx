@@ -14,6 +14,7 @@ import type en from '@/shared/messages/en';
 import { Button, LinkButton, Progress } from '@/shared/ui';
 
 import { Journal, Kiosk } from './Day';
+import { Finance } from './Finance';
 import styles from './GameWorkspace.module.scss';
 import { Inventory } from './Inventory';
 import { moneyFormatter } from './money';
@@ -32,9 +33,9 @@ export function GameWorkspace({
 	mode: 'guest' | 'account';
 	locale: string;
 }) {
-	const [section, setSection] = useState<'overview' | 'inventory' | 'purchases' | 'journal'>(
-		'overview'
-	);
+	const [section, setSection] = useState<
+		'overview' | 'inventory' | 'purchases' | 'journal' | 'finances'
+	>('overview');
 	const [selectedDay, setSelectedDay] = useState<number>();
 	const [game, setGame] = useState<Game | null>();
 	useEffect(() => {
@@ -69,7 +70,8 @@ export function GameWorkspace({
 	const pending = useRef(false);
 	const last = useRef<Command | null>(null);
 	const controls: Controls = {
-		busy: busy || game?.status === 'complete',
+		busy: busy || game?.status !== 'active',
+		pending: busy,
 		clear() {
 			setError(undefined);
 			setSuccess(undefined);
@@ -88,7 +90,7 @@ export function GameWorkspace({
 			</div>
 		) : null,
 		submit(intent, done) {
-			if (pending.current || !game) return;
+			if (pending.current || game?.status !== 'active') return;
 			pending.current = true;
 			setLastAction(intent.kind);
 			setBusy(true);
@@ -97,7 +99,7 @@ export function GameWorkspace({
 				...intent,
 				gameId: game.id,
 				revision: game.revision,
-				outletId: game.outlet.id,
+				outletId: intent.kind === 'withdraw' ? null : game.outlet.id,
 				commandId: crypto.randomUUID(),
 			};
 			if (last.current && matches(last.current, { ...cmd, commandId: last.current.commandId }))
@@ -158,8 +160,8 @@ export function GameWorkspace({
 							<p>
 								{labels.balance} · <strong>{money(game.businessCents)}</strong>
 							</p>
-							{game.status === 'complete' ? (
-								<strong>{labels.finished}</strong>
+							{game.status !== 'active' ? (
+								<strong>{game.status === 'bankrupt' ? labels.bankrupt : labels.finished}</strong>
 							) : (
 								<Button
 									className={styles.primary}
@@ -179,22 +181,32 @@ export function GameWorkspace({
 							aria-label={labels.sections}
 							className={styles.navigation}
 						>
-							{(['overview', 'purchases', 'inventory', 'journal'] as const).map((item) => (
-								<Button
-									key={item}
-									text={labels[item]}
-									disabled={busy || (game.status === 'complete' && item === 'purchases')}
-									aria-pressed={section === item}
-									onClick={() => {
-										controls.clear();
-										setSection(item);
-										setSelectedDay(undefined);
-									}}
-								/>
-							))}
+							{(['overview', 'purchases', 'inventory', 'journal', 'finances'] as const).map(
+								(item) => (
+									<Button
+										key={item}
+										text={labels[item]}
+										disabled={busy || (game.status !== 'active' && item === 'purchases')}
+										aria-pressed={section === item}
+										onClick={() => {
+											controls.clear();
+											setSection(item);
+											setSelectedDay(undefined);
+										}}
+									/>
+								)
+							)}
 						</nav>
 						{success && <strong role='status'>{labels[success]}</strong>}
-						{section === 'journal' ? (
+						{section === 'finances' ? (
+							<Finance
+								game={game}
+								mode={mode}
+								locale={locale}
+								copy={labels}
+								controls={controls}
+							/>
+						) : section === 'journal' ? (
 							<Journal
 								game={game}
 								copy={labels}

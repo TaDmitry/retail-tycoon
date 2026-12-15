@@ -1,7 +1,8 @@
 import { catalog } from './catalog.ts';
+import { type RentTerms, rentTerms } from './finance.ts';
 import { createOutlet, isNatural, isValuation, KIOSK_CAPACITY, type Outlet } from './inventory.ts';
 import { type Report, validReports } from './simulation.ts';
-export const FORMAT = 3;
+export const FORMAT = 4;
 const start = { campaignDays: 365, capitalCents: 1_000_000, personalCents: 0, day: 1 } as const;
 
 interface Opening {
@@ -17,12 +18,13 @@ export interface Game {
 	revision: number;
 	start: typeof start;
 	day: number;
-	status: 'active' | 'complete';
+	status: 'active' | 'complete' | 'bankrupt';
 	reports: Report[];
 	stage: 'kiosk';
 	businessCents: number;
 	personalCents: number;
-	outlet: Outlet;
+	outlet: Outlet & { rent: RentTerms };
+	rentFromRevision: number;
 	opening: Opening | null;
 }
 function initial(id: string, seed: string) {
@@ -40,7 +42,13 @@ function initial(id: string, seed: string) {
 	} as const;
 }
 export function createGame(id: string, seed: string): Game {
-	return { ...initial(id, seed), reports: [], format: FORMAT, outlet: createOutlet(1) };
+	return {
+		...initial(id, seed),
+		reports: [],
+		format: FORMAT,
+		outlet: { ...createOutlet(1), rent: rentTerms(1) },
+		rentFromRevision: 1,
+	};
 }
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 // JSONB can reorder object keys.
@@ -108,10 +116,16 @@ function readPosition(value: Record<string, unknown>): Opening | null {
 }
 
 export function openingGame(game: Game): Game {
-	return { ...createGame(game.id, game.seed), ...game.opening, opening: game.opening };
+	const base = { ...createGame(game.id, game.seed), ...game.opening };
+	return {
+		...base,
+		opening: game.opening,
+		rentFromRevision: game.rentFromRevision,
+		outlet: { ...base.outlet, rent: { ...game.outlet.rent, nextDay: game.outlet.rent.firstDay } },
+	};
 }
 
-export function decodeGame(value: unknown): Game | null {
+export function decodeGame(value: unknown, verify = true): Game | null {
 	if (
 		!record(value) ||
 		typeof value.id !== 'string' ||
@@ -122,8 +136,14 @@ export function decodeGame(value: unknown): Game | null {
 		return null;
 	const game = createGame(value.id, value.seed);
 	if (value.format === 1 || value.format === 2) {
-		const { opening, reports, ...base } = game;
-		const legacy = { ...base, operations: [] };
+		const {
+			opening,
+			reports,
+			rentFromRevision,
+			outlet: { rent, ...outlet },
+			...base
+		} = game;
+		const legacy = { ...base, outlet, operations: [] };
 		if (value.format === 1)
 			return matches(value, {
 				...legacy,
@@ -135,62 +155,133 @@ export function decodeGame(value: unknown): Game | null {
 				: null;
 		const position = readPosition(value);
 		if (!position || !matches(value, { ...legacy, ...position, format: 2 })) return null;
-		return { ...game, ...position, opening: position };
+		return {
+			...game,
+			...position,
+			outlet: { ...position.outlet, rent },
+			rentFromRevision: position.revision,
+			opening: position,
+		};
 	}
-	const current = readPosition(value);
-	if (!current) return null;
+	if (value.format === 3) {
+		if (!isNatural(value.revision) || !isNatural(value.day) || !record(value.outlet)) return null;
+		const rent = rentTerms(value.status === 'complete' ? start.campaignDays + 1 : value.day);
+		return decodeGame(
+			{
+				...value,
+				format: FORMAT,
+				rentFromRevision: value.revision,
+				outlet: { ...value.outlet, rent },
+			},
+			verify
+		);
+	}
+	if (value.format !== FORMAT || !record(value.outlet)) return null;
+	const { rent, ...outlet } = value.outlet;
+	const current = readPosition({ ...value, outlet });
+	if (!current || !record(rent) || !isNatural(rent.firstDay) || !rent.firstDay) return null;
+	const terms = rentTerms(rent.firstDay);
+	if (
+		!isNatural(rent.nextDay) ||
+		rent.nextDay < terms.firstDay ||
+		rent.nextDay > 390 ||
+		(rent.nextDay - terms.firstDay) % terms.period !== 0
+	)
+		return null;
+	terms.nextDay = rent.nextDay;
 	if (value.opening !== null) {
 		if (!record(value.opening)) return null;
-		game.opening = readPosition(value.opening);
-		if (!game.opening) return null;
+		const opening = readPosition(value.opening);
+		if (!opening || !matches(opening, value.opening)) return null;
+		game.opening = opening;
 	}
-	const initialState = openingGame(game);
+	const initial = openingGame(game);
 	if (
-		current.revision < initialState.revision ||
-		current.personalCents !== initialState.personalCents
+		!isNatural(value.rentFromRevision) ||
+		value.rentFromRevision < initial.revision ||
+		value.rentFromRevision > current.revision ||
+		current.revision < initial.revision ||
+		!isNatural(value.day) ||
+		!value.day ||
+		value.day > start.campaignDays ||
+		(value.status !== 'active' && value.status !== 'complete' && value.status !== 'bankrupt') ||
+		!validReports(value.reports)
 	)
-		return null;
-	if (
-		current.revision === initialState.revision &&
-		!matches(current, {
-			revision: initialState.revision,
-			businessCents: initialState.businessCents,
-			personalCents: initialState.personalCents,
-			outlet: initialState.outlet,
-		})
-	)
-		return null;
-	if (!validReports(value.reports)) return null;
-	const reports = value.reports;
-	if (current.revision - initialState.revision < reports.length) return null;
-	// The kiosk can only gain inventory between consecutive closings.
-	let units = initialState.outlet.stock.reduce((sum, row) => sum + row.quantity, 0);
-	for (const report of reports) {
-		if (report.endingUnits + report.sold < units) return null;
-		units = report.endingUnits;
-	}
-	if (current.outlet.stock.reduce((sum, row) => sum + row.quantity, 0) < units) return null;
-	const capital = (position: Opening) =>
-		position.outlet.stock.reduce(
-			(sum, row) => sum + BigInt(row.totalCostCents),
-			BigInt(position.businessCents)
-		);
-	const total = capital(current);
-	if (total !== reports.reduce((sum, r) => sum + BigInt(r.grossCents), capital(initialState)))
-		return null;
-	if (current.revision !== initialState.revision && total > BigInt(Number.MAX_SAFE_INTEGER))
 		return null;
 	const expected: Game = {
 		...game,
 		...current,
-		reports,
-		day: Math.min(reports.length + 1, start.campaignDays),
-		status: reports.length === start.campaignDays ? 'complete' : 'active',
+		reports: value.reports,
+		rentFromRevision: value.rentFromRevision,
+		outlet: { ...current.outlet, rent: terms },
+		day: value.day,
+		status: value.status,
 	};
-	return matches(value, expected) ? expected : null;
+	if (!matches(value, expected)) return null;
+	return !verify || consistent(expected, initial) ? expected : null;
 }
-export function isGame(value: unknown): value is Game {
-	return record(value) && value.format === FORMAT && decodeGame(value) !== null;
+
+function consistent(game: Game, initial: Game) {
+	if (
+		game.revision === initial.revision &&
+		(game.personalCents !== initial.personalCents ||
+			game.businessCents !== initial.businessCents ||
+			!matches(game.outlet.stock, initial.outlet.stock))
+	)
+		return false;
+	const last = game.reports.at(-1);
+	const status =
+		last?.rent?.status === 'unpaid'
+			? 'bankrupt'
+			: last?.day === start.campaignDays
+				? 'complete'
+				: 'active';
+	if (
+		game.status !== status ||
+		game.day !== (status === 'active' ? game.reports.length + 1 : last?.day) ||
+		game.revision - initial.revision < game.reports.length ||
+		game.personalCents < initial.personalCents
+	)
+		return false;
+	const rent = game.outlet.rent;
+	const payments = game.reports.filter((report) => report.rent);
+	if (
+		payments.some(
+			(report, index) =>
+				report.day !== rent.firstDay + index * rent.period ||
+				report.rent?.amountCents !== rent.amountCents
+		)
+	)
+		return false;
+	if (
+		rent.nextDay !==
+			rent.firstDay + (payments.length - Number(status === 'bankrupt')) * rent.period ||
+		(status === 'active' && rent.nextDay < game.day)
+	)
+		return false;
+	let units = initial.outlet.stock.reduce((sum, row) => sum + row.quantity, 0);
+	for (const report of game.reports) {
+		if (report.endingUnits + report.sold < units) return false;
+		units = report.endingUnits;
+	}
+	if (game.outlet.stock.reduce((sum, row) => sum + row.quantity, 0) < units) return false;
+	const capital = (position: Game) =>
+		position.outlet.stock.reduce(
+			(sum, row) => sum + BigInt(row.totalCostCents),
+			BigInt(position.businessCents) + BigInt(position.personalCents)
+		);
+	const total = capital(game);
+	return (
+		total ===
+		game.reports.reduce(
+			(sum, report) => sum + BigInt(report.netCents ?? report.grossCents),
+			capital(initial)
+		)
+	);
+}
+
+export function isGame(value: unknown, verify = true): value is Game {
+	return record(value) && value.format === FORMAT && decodeGame(value, verify) !== null;
 }
 export function version(game: Game) {
 	return game.id + ':' + String(game.revision);
@@ -199,8 +290,9 @@ export function snapshot(game: Game) {
 	const { reports, ...state } = game;
 	return state;
 }
-export function hydrate(state: unknown, reports: unknown) {
+export function hydrate(state: unknown, reports: unknown, verify = true) {
 	if (!record(state) || !Array.isArray(reports) || Object.hasOwn(state, 'reports')) return null;
-	if (state.format === FORMAT) return decodeGame({ ...state, reports });
+	if (state.format === FORMAT || state.format === 3)
+		return decodeGame({ ...state, reports }, verify);
 	return reports.length === 0 ? decodeGame(state) : null;
 }
