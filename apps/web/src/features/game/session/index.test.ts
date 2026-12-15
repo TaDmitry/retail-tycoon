@@ -8,6 +8,7 @@ import {
 	encodeGuest,
 	isGame,
 	issueStock,
+	kioskCatalog,
 	receiveStock,
 } from '@retail-tycoon/game-core';
 import { expect, it } from 'vitest';
@@ -22,7 +23,7 @@ it('allows only the common starting position, rejects extra keys and stale guest
 		businessCents: 1000000,
 		personalCents: 0,
 		opening: null,
-		outlet: { type: 'kiosk', tenure: 'rented' },
+		outlets: [{ type: 'kiosk', tenure: 'rented' }],
 	});
 	expect(isGame(game)).toBe(true);
 	for (const patch of [
@@ -33,7 +34,7 @@ it('allows only the common starting position, rejects extra keys and stale guest
 		{ operations: [1] },
 		{ id: 'bad' },
 		{ start: {} },
-		{ format: 5 },
+		{ format: 6 },
 	])
 		expect(isGame({ ...game, ...patch })).toBe(false);
 	sessionStorage.setItem('retail.guest', encodeGuest(game, []));
@@ -43,14 +44,14 @@ it('allows only the common starting position, rejects extra keys and stale guest
 });
 
 it('keeps a canonical catalog and independent empty stock initialized from market prices', () => {
-	expect(catalog).toHaveLength(14);
-	expect(new Set(catalog.map((product) => product.id)).size).toBe(14);
+	expect(catalog).toHaveLength(20);
+	expect(new Set(catalog.map((product) => product.id)).size).toBe(20);
 	expect(
 		catalog.every(
 			(product) => Object.hasOwn(categories, product.category) && product.name.en && product.name.ru
 		)
 	).toBe(true);
-	expect(catalog.map((p) => [p.costCents, p.marketCents])).toEqual([
+	expect(kioskCatalog.map((p) => [p.costCents, p.marketCents])).toEqual([
 		[100, 125],
 		[50, 75],
 		[120, 160],
@@ -69,7 +70,7 @@ it('keeps a canonical catalog and independent empty stock initialized from marke
 	const first = createOutlet(1),
 		second = createOutlet(2);
 	expect(first.stock.map((r) => [r.quantity, r.totalCostCents, r.retailCents])).toEqual(
-		catalog.map((p) => [0, 0, p.marketCents])
+		kioskCatalog.map((p) => [0, 0, p.marketCents])
 	);
 	const position = first.stock[0];
 	if (!position) throw Error('Missing position');
@@ -104,7 +105,7 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 	const id = crypto.randomUUID(),
 		seed = crypto.randomUUID();
 	const current = createGame(id, seed);
-	const { reports, opening, rentFromRevision, ...legacyBase } = current;
+	const { reports, opening, rentFromRevision, outlets, expansionCents, ...legacyBase } = current;
 	const legacy = {
 		...legacyBase,
 		operations: [],
@@ -119,7 +120,7 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 		expect(sessionStorage.getItem('retail.guest')).toBe(raw);
 		expect(decodeGame({ ...legacy, day: 2 })).toBeNull();
 		expect(decodeGame({ ...legacy, format: 9 })).toBeNull();
-		const slot = current.outlet.stock[0];
+		const slot = current.outlets[0].stock[0];
 		if (!slot) throw Error('Missing stock');
 		for (const patch of [
 			{ quantity: -1 },
@@ -132,10 +133,12 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 			expect(
 				decodeGame({
 					...current,
-					outlet: {
-						...current.outlet,
-						stock: [{ ...slot, ...patch }, ...current.outlet.stock.slice(1)],
-					},
+					outlets: [
+						{
+							...current.outlets[0],
+							stock: [{ ...slot, ...patch }, ...current.outlets[0].stock.slice(1)],
+						},
+					],
 				})
 			).toBeNull();
 		}

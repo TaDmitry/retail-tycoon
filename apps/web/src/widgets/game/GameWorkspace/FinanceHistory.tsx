@@ -27,7 +27,7 @@ export function FinanceHistory({
 				const title = operationNames[row.type][language];
 				const cash = BigInt(row.inflow ?? 0) - BigInt(row.outflow ?? 0);
 				const outlet =
-					row.outletId === null ? copy.businessOnly : copy.kiosk + ' ' + String(row.outletId);
+					row.outletId === null ? copy.businessOnly : copy.outlet + ' ' + String(row.outletId);
 				const figures: [string, string | number][] = [
 					[copy.operationId, row.id],
 					[copy.orderNumber, row.order],
@@ -49,6 +49,7 @@ export function FinanceHistory({
 						money(BigInt(row.revenue ?? 0) - BigInt(row.costOfGoods ?? 0)),
 					]);
 				if (row.type === 'rent') figures.push([copy.operating, money(row.operating ?? 0)]);
+				if (row.expansion) figures.push([copy.expansion, money(row.expansion)]);
 				if (row.requiredCents !== undefined)
 					figures.push([copy.required, money(row.requiredCents)]);
 				if (row.balanceCents !== undefined)

@@ -5,20 +5,26 @@ import { parseEnv } from 'node:util';
 
 import { expect, type Page, test } from '@playwright/test';
 import {
+	type Command,
 	createGame,
 	decodeGuest,
+	developmentQuote,
 	encodeGuest,
 	type Entry,
 	execute,
 	type Game,
 	type Intent,
+	outletRules,
 	pack,
 	snapshot,
+	version,
 } from '@retail-tycoon/game-core';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const slot = 'retail.guest';
 const seed = '00000000-0000-4000-8000-000000000001';
+// A single test account per worker keeps the production registration rate limit in scope.
+let financeEmail: string | undefined;
 
 async function fixture(page: Page, mode: 'account' | 'guest', baseURL: string | undefined) {
 	if (!baseURL) throw Error('Missing base URL');
@@ -37,15 +43,56 @@ async function fixture(page: Page, mode: 'account' | 'guest', baseURL: string | 
 			{ slot, raw }
 		);
 	} else {
-		const registration = await page.request.post('/api/auth/register', {
+		const email = financeEmail ?? randomUUID() + '@example.test';
+		const auth = await page.request.post(financeEmail ? '/api/auth/login' : '/api/auth/register', {
 			headers,
-			data: { email: randomUUID() + '@example.test', password: 'finance-only-test-password' },
+			data: { email, password: 'finance-only-test-password' },
 		});
-		expect(registration.status()).toBe(201);
-		const creation = await page.request.post(api, { headers, data: { kind: 'start' } });
+		expect(auth.status()).toBe(201);
+		financeEmail = email;
+		const current = await page.request.get(api);
+		expect(current.status()).toBe(200);
+		const previous = ((await current.json()) as { game: Game | null }).game;
+		const creation = await page.request.post(api, {
+			headers,
+			data: previous ? { kind: 'replace', saveVersion: version(previous) } : { kind: 'start' },
+		});
 		expect(creation.status()).toBe(201);
 		game = ((await creation.json()) as { game: Game }).game;
 	}
+	async function post(intent: Intent, outletId: number | null) {
+		const cmd: Command = {
+			...intent,
+			gameId: game.id,
+			revision: game.revision,
+			commandId: randomUUID(),
+			outletId,
+		};
+		if (guest) {
+			const result = execute(game, cmd);
+			if ('error' in result) throw Error(result.error);
+			game = result.game;
+			entries.push(pack(cmd, result.effect));
+		} else {
+			const response = await page.request.post(api, { headers, data: cmd });
+			expect(response.status()).toBe(201);
+			game = ((await response.json()) as { game: Game }).game;
+		}
+	}
+	async function flush() {
+		if (guest)
+			await page.evaluate(
+				({ slot, raw }) => {
+					sessionStorage.setItem(slot, raw);
+				},
+				{
+					slot,
+					raw: encodeGuest(game, entries),
+				}
+			);
+		await page.reload();
+	}
+
 	return {
 		async refresh() {
 			if (guest) {
@@ -71,37 +118,35 @@ async function fixture(page: Page, mode: 'account' | 'guest', baseURL: string | 
 			} else await updateAccountFixture(game, state);
 		},
 		async advanceTo(day: number) {
-			while (game.day < day) {
-				const intent: Intent = { kind: 'advance', day: game.day };
-				const cmd = {
-					...intent,
-					gameId: game.id,
-					revision: game.revision,
-					commandId: randomUUID(),
-					outletId: game.outlet.id,
-				};
-				if (guest) {
-					const result = execute(game, cmd);
-					if ('error' in result) throw Error(result.error);
-					game = result.game;
-					entries.push(pack(cmd, result.effect));
-				} else {
-					const response = await page.request.post(api, { headers, data: cmd });
-					expect(response.status()).toBe(201);
-					game = ((await response.json()) as { game: Game }).game;
-				}
-			}
-			if (guest)
-				await page.evaluate(
-					({ slot, raw }) => {
-						sessionStorage.setItem(slot, raw);
-					},
+			while (game.day < day) await post({ kind: 'advance', day: game.day }, null);
+			await flush();
+		},
+		async qualifyForUpgrade() {
+			for (const product of outletRules.kiosk.products) {
+				await post(
 					{
-						slot,
-						raw: encodeGuest(game, entries),
-					}
+						kind: 'price',
+						productId: product.id,
+						retailCents: Math.round(product.marketCents + product.costCents / 2),
+					},
+					1
 				);
-			await page.reload();
+			}
+			while (developmentQuote(game, 'upgrade', 1).error) {
+				expect(game.day).toBeLessThan(60);
+				const lines = outletRules.kiosk.products.flatMap((product) => {
+					const quantity =
+						2 * product.baseDemand -
+						(game.outlets[0].stock.find((row) => row.productId === product.id)?.quantity ?? 0);
+					return quantity > 0
+						? [{ productId: product.id, quantity, unitCents: product.costCents }]
+						: [];
+				});
+				await post({ kind: 'buy', lines }, 1);
+				await post({ kind: 'advance', day: game.day }, null);
+			}
+			await post({ kind: 'buy', lines: [{ productId: 'bread', quantity: 15, unitCents: 100 }] }, 1);
+			await flush();
 		},
 		url,
 	};
@@ -117,6 +162,100 @@ async function fits(page: Page) {
 				)
 		)
 	).toBe(true);
+}
+
+for (const mode of ['guest', 'account'] as const) {
+	test(
+		mode +
+			' develops two stores and resumes their independent inventory, reports and finance filters',
+		async ({ page, baseURL }) => {
+			test.setTimeout(90_000);
+			const game = await fixture(page, mode, baseURL);
+			await page.goto(game.url);
+			await button(page, 'Development').press('Enter');
+			await expect(button(page, 'Review kiosk upgrade')).toBeDisabled();
+			await expect(page.getByText('Earn more net profit before upgrading.')).toBeVisible();
+			await fits(page);
+
+			await game.qualifyForUpgrade();
+			const previous = await game.refresh();
+			await button(page, 'Development').press('Enter');
+			await button(page, 'Review kiosk upgrade').press('Enter');
+			const modal = page.getByRole('dialog', { name: 'Review kiosk upgrade' });
+			await expect(modal).toBeVisible();
+			await page.mouse.click(1, 1);
+			await expect(modal).toBeVisible();
+			await fits(page);
+			await modal.getByRole('button', { name: 'Confirm development' }).press('Enter');
+			await expect(page.getByText('Kiosk upgraded.')).toBeVisible();
+
+			const upgraded = await game.refresh();
+			expect(upgraded.outlets[0].stock.slice(0, 14)).toEqual(previous.outlets[0].stock);
+			expect(upgraded.reports).toEqual(previous.reports);
+			await button(page, 'Inventory').click();
+			await expect(page.getByRole('heading', { name: 'Eggs', exact: true })).toBeVisible();
+			await button(page, 'Next day').press('Enter');
+			await expect(page.getByRole('combobox', { name: 'Report scope' })).toBeVisible();
+
+			await button(page, 'Development').press('Enter');
+			await button(page, 'Review second store opening').press('Enter');
+			await page
+				.getByRole('dialog')
+				.getByRole('button', { name: 'Confirm development' })
+				.press('Enter');
+			await expect(page.getByText('Second store opened.')).toBeVisible();
+			await expect(page.getByText('Both stores are open.')).toBeFocused();
+			const opened = await game.refresh();
+			expect(opened.outlets[1]?.stock.every(({ quantity }) => quantity === 0)).toBe(true);
+
+			const selector = page.getByRole('combobox', { name: 'Trading outlet' });
+			await selector.selectOption('2');
+			expect((await game.refresh()).revision).toBe(opened.revision);
+			await button(page, 'Purchases').press('Enter');
+			await page.getByRole('textbox', { name: /Quantity.*Bread/u }).fill('50');
+			await button(page, 'Review order').press('Enter');
+			await button(page, 'Confirm purchase').press('Enter');
+			await expect(page.getByText('Order received. Inventory updated.')).toBeVisible();
+			await button(page, 'Inventory').press('Enter');
+			await page.getByRole('button', { name: /Edit price.*Bread/u }).press('Enter');
+			await page.getByRole('textbox', { name: 'New price in USD' }).fill('1.40');
+			await button(page, 'Save price').press('Enter');
+			await expect(page.getByText('Price saved.')).toBeVisible();
+			const priced = await game.refresh();
+			expect(priced.outlets[0]).toEqual(opened.outlets[0]);
+			expect(priced.outlets[1]?.stock[0]).toMatchObject({ quantity: 50, retailCents: 140 });
+			await expect(selector).toHaveValue('2');
+
+			await button(page, 'Next day').press('Enter');
+			await expect(page.getByRole('combobox', { name: 'Report scope' })).toHaveValue('0');
+			await page.getByRole('combobox', { name: 'Report scope' }).selectOption('2');
+			await expect(page.getByText('Closing stock, units', { exact: true }).first()).toBeVisible();
+			await page.getByRole('combobox', { name: 'Report scope' }).selectOption('1');
+			const closed = await game.refresh();
+			expect(closed.day).toBe(priced.day + 1);
+			expect(closed.revision).toBe(priced.revision + 1);
+			expect(closed.reports.at(-1)?.outlets).toHaveLength(2);
+
+			await button(page, 'Finances').press('Enter');
+			await expect(page.getByText('Cash, inventory and history agree.')).toBeVisible();
+			await page.getByRole('combobox', { name: 'Outlet', exact: true }).selectOption('2');
+			await button(page, 'Apply filters').press('Enter');
+			await expect(
+				page.getByText('Day ' + String(closed.day - 1) + ' · Store opening', { exact: false })
+			).toBeVisible();
+			await fits(page);
+			await page.reload();
+			await expect(selector).toHaveValue('1');
+			expect(await game.refresh()).toEqual(closed);
+			await button(page, 'Finances').press('Enter');
+			await expect(page.getByText('Cash, inventory and history agree.')).toBeVisible();
+			await fits(page);
+			await page.goto('/ru?game=' + mode);
+			await button(page, 'Развитие').press('Enter');
+			await expect(page.getByText('Торговая сеть', { exact: true })).toBeVisible();
+			await fits(page);
+		}
+	);
 }
 
 for (const mode of ['guest', 'account'] as const) {
@@ -201,12 +340,14 @@ for (const mode of ['guest', 'account'] as const) {
 			const saved = await game.refresh();
 			await game.replaceSnapshot({
 				...snapshot(saved),
-				outlet: {
-					...saved.outlet,
-					stock: saved.outlet.stock.map((row) =>
-						row.productId === 'bread' ? { ...row, retailCents: row.retailCents + 1 } : row
-					),
-				},
+				outlets: [
+					{
+						...saved.outlets[0],
+						stock: saved.outlets[0].stock.map((row) =>
+							row.productId === 'bread' ? { ...row, retailCents: row.retailCents + 1 } : row
+						),
+					},
+				],
 			});
 			await page.reload();
 			await button(page, 'Следующий день').click();
@@ -263,7 +404,8 @@ for (const mode of ['guest', 'account'] as const) {
 			const opening = await game.refresh();
 			const {
 				rentFromRevision,
-				outlet: { rent, ...outlet },
+				outlets: [{ rent, openedDay, ...outlet }],
+				expansionCents,
 				opening: previous,
 				reports,
 				...legacy

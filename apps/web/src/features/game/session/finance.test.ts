@@ -28,7 +28,7 @@ function command(game: Game, intent: Intent): Command {
 		commandId: crypto.randomUUID(),
 		gameId: game.id,
 		revision: game.revision,
-		outletId: intent.kind === 'withdraw' ? null : game.outlet.id,
+		outletId: intent.kind === 'withdraw' ? null : game.outlets[0].id,
 	};
 }
 function run(opening = start()) {
@@ -81,8 +81,8 @@ it('reserves cash without posting a transaction and pays rent only on schedule',
 	});
 	expect(game.game.businessCents).toBe(before.businessCents - 30000);
 	expect(game.game.personalCents).toBe(before.personalCents);
-	expect(game.game.outlet.stock).toEqual(before.outlet.stock);
-	expect(game.game.outlet.rent.nextDay).toBe(60);
+	expect(game.game.outlets[0].stock).toEqual(before.outlets[0].stock);
+	expect(game.game.outlets[0].rent.nextDay).toBe(60);
 	game.advanceTo(61);
 	expect(game.game.reports.flatMap((day) => (day.rent ? [day.day] : []))).toEqual([30, 60]);
 	expect(decodeGuest(game.encode())?.audit.status).toBe('balanced');
@@ -101,7 +101,7 @@ it('keeps a withdrawal out of profit, stock and outlet filters', () => {
 	runState.post({ kind: 'withdraw', amountCents: limit });
 	expect(runState.game.businessCents).toBe(before.businessCents - limit);
 	expect(runState.game.personalCents).toBe(limit);
-	expect(runState.game.outlet.stock).toEqual(before.outlet.stock);
+	expect(runState.game.outlets[0].stock).toEqual(before.outlets[0].stock);
 	const save = decodeGuest(runState.encode());
 	if (!save) throw Error('Invalid save');
 	const view = localFinance(save.game, save.commands, save.audit, { ...defaultFilter, scope: 1 });
@@ -128,7 +128,8 @@ it('preserves sales on the bankruptcy day and leaves the failed payment outside 
 		reports,
 		opening,
 		rentFromRevision,
-		outlet: { rent, ...outlet },
+		outlets: [{ rent, openedDay, ...outlet }],
+		expansionCents,
 		...base
 	} = start();
 	outlet.stock[0] = { productId: 'bread', quantity: 20, totalCostCents: 2000, retailCents: 400 };
@@ -187,13 +188,14 @@ it('migrates V3 without retroactive rent or reserve and detects gaps, tampering 
 	legacy.advanceTo(32);
 	const {
 		rentFromRevision,
-		outlet: { rent, ...outlet },
+		outlets: [{ rent, openedDay, ...outlet }],
+		expansionCents,
 		...old
 	} = snapshot(legacy.game);
 	const v3 = { ...old, outlet, format: 3, operations: legacy.entries };
 	const migrated = decodeGuest(v3);
 	if (!migrated) throw Error('Invalid V3 conversion');
-	expect(migrated.game.outlet.rent.nextDay).toBe(60);
+	expect(migrated.game.outlets[0].rent.nextDay).toBe(60);
 	expect(migrated.game.reports).toEqual(legacy.game.reports);
 	const current = run(migrated.game);
 	current.entries.push(...migrated.entries);
@@ -255,7 +257,8 @@ it('aggregates money and receipts with exact BigInt sums beyond the safe integer
 it('preserves an old purchase that crossed the future reserve and leaves completed V3 runs closed', () => {
 	const {
 		rentFromRevision,
-		outlet: { rent, ...outlet },
+		outlets: [{ rent, openedDay, ...outlet }],
+		expansionCents,
 		opening,
 		reports,
 		...base
@@ -272,9 +275,9 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 	if (!converted) throw Error('Invalid V2 save');
 	const old = run({ ...converted.game, rentFromRevision: Infinity });
 	old.post({ kind: 'buy', lines: [bread] });
-	const prior = snapshot(old.game);
+	const { outlets: priorOutlets, expansionCents: priorExpansion, ...prior } = snapshot(old.game);
 	const v3 = { ...prior, format: 3, outlet, operations: old.entries };
-	v3.outlet = { ...outlet, stock: prior.outlet.stock };
+	v3.outlet = { ...outlet, stock: priorOutlets[0].stock };
 	const saved = decodeGuest(v3);
 	expect(saved?.game.businessCents).toBe(25000);
 	expect(saved?.game.personalCents).toBe(2000);
@@ -284,8 +287,16 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 	const year = run({ ...start(), rentFromRevision: Infinity });
 	year.advanceTo(365);
 	year.post({ kind: 'advance', day: 365 });
-	const complete = snapshot(year.game);
-	const { rent: completeRent, ...completeOutlet } = complete.outlet;
+	const {
+		outlets: completeOutlets,
+		expansionCents: completeExpansion,
+		...complete
+	} = snapshot(year.game);
+	const {
+		rent: completeRent,
+		openedDay: completeOpenedDay,
+		...completeOutlet
+	} = completeOutlets[0];
 	const restored = decodeGuest({
 		...complete,
 		format: 3,
@@ -293,6 +304,6 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		operations: year.entries,
 	});
 	expect(restored?.game.status).toBe('complete');
-	expect(restored?.game.outlet.rent.nextDay).toBe(390);
+	expect(restored?.game.outlets[0].rent.nextDay).toBe(390);
 	expect(restored && reservedRent(restored.game)).toBe(0);
 });

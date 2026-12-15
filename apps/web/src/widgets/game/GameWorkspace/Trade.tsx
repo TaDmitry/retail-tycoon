@@ -1,16 +1,17 @@
 import {
 	availableBusiness,
 	averageCostCents,
-	catalog,
 	freeSpace,
 	type Game,
 	type Intent,
 	MAX_PRICE_CENTS,
+	outletRules,
 	priceMetrics,
 	type Product,
 	quote,
 	reservedRent,
 	type Stock,
+	type TradingOutlet,
 } from '@retail-tycoon/game-core';
 import { type ReactNode, useState } from 'react';
 
@@ -32,12 +33,18 @@ interface TradeProps {
 	locale: string;
 	controls: Controls;
 }
-export function Purchases({ game, copy, locale, controls }: { game: Game } & TradeProps) {
+export function Purchases({
+	game,
+	outlet,
+	copy,
+	locale,
+	controls,
+}: { game: Game; outlet: TradingOutlet } & TradeProps) {
 	const [values, setValues] = useState<Record<string, string>>({});
 	const [review, setReview] = useState(false);
 	const money = moneyFormatter(locale);
 	const lang = locale === 'ru' ? 'ru' : 'en';
-	const items = catalog.map((product) => {
+	const items = outletRules[outlet.type].products.map((product) => {
 		const value = values[product.id] ?? '';
 		const quantity = /^[0-9]{1,6}$/u.test(value) ? Number(value) : 0;
 		return { product, value, quantity, invalid: Boolean(value) && quantity === 0 };
@@ -48,7 +55,7 @@ export function Purchases({ game, copy, locale, controls }: { game: Game } & Tra
 		unitCents: product.costCents,
 		quantity,
 	}));
-	const order = quote(game, lines);
+	const order = quote(game, lines, false, outlet);
 	const invalid = items.some((i) => i.invalid);
 	const hint = invalid
 		? copy.quantityError
@@ -123,7 +130,7 @@ export function Purchases({ game, copy, locale, controls }: { game: Game } & Tra
 				>
 					<span>
 						{copy.balance} <strong>{money(game.businessCents)}</strong> · {copy.space}{' '}
-						{freeSpace(game)}
+						{freeSpace(outlet)}
 					</span>
 					<strong aria-live='polite'>
 						{copy.total} · {invalid ? '–' : money(total)}

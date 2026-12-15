@@ -1,4 +1,5 @@
-import { catalog, type Game } from '@retail-tycoon/game-core';
+import { catalog, type Game, type Report, type TradingOutlet } from '@retail-tycoon/game-core';
+import { useState } from 'react';
 
 import type en from '@/shared/messages/en';
 
@@ -10,9 +11,12 @@ interface Props {
 	copy: typeof en.home.game;
 	locale: string;
 }
-export function Kiosk({ game, copy, locale }: Props) {
-	const latest = game.reports.at(-1);
-	const stock = game.outlet.stock;
+export function Kiosk({ game, outlet, copy, locale }: Props & { outlet: TradingOutlet }) {
+	const report = game.reports.at(-1);
+	const latest =
+		report?.outlets?.find((item) => item.outletId === outlet.id) ??
+		(!report?.outlets && outlet.id === 1 ? report : undefined);
+	const stock = outlet.stock;
 	const lang = locale === 'ru' ? 'ru' : 'en';
 	const money = moneyFormatter(locale);
 	return (
@@ -21,15 +25,22 @@ export function Kiosk({ game, copy, locale }: Props) {
 			aria-label={copy.overview}
 		>
 			<div className={scene.street}>
-				<div className={scene.shop}>
+				<div
+					className={scene.shop}
+					data-store={outlet.type === 'store'}
+				>
 					<div className={scene.awning} />
 					<div className={scene.shelves}>
-						{stock.map((row, index) => (
+						{stock.map((row) => (
 							<span
 								key={row.productId}
 								className={scene.slot}
 								data-stocked={row.quantity > 0}
-								title={(catalog[index]?.name[lang] ?? '') + ' · ' + String(row.quantity)}
+								title={
+									(catalog.find((item) => item.id === row.productId)?.name[lang] ?? '') +
+									' · ' +
+									String(row.quantity)
+								}
 							>
 								<i />
 							</span>
@@ -43,15 +54,17 @@ export function Kiosk({ game, copy, locale }: Props) {
 					className={scene.queue}
 					aria-hidden='true'
 				>
-					{Array.from({ length: Math.min(6, latest?.buyers ?? 0) }, (_, i) => (
-						<i key={i} />
-					))}
+					{Array.from(
+						{ length: Math.min(outlet.type === 'store' ? 9 : 6, latest?.buyers ?? 0) },
+						(_, i) => (
+							<i key={i} />
+						)
+					)}
 				</div>
 			</div>
 			<div className={scene.summary}>
 				<strong>
-					{copy.unitCount} · {stock.reduce((sum, row) => sum + row.quantity, 0)} /{' '}
-					{game.outlet.capacity}
+					{copy.unitCount} · {stock.reduce((sum, row) => sum + row.quantity, 0)} / {outlet.capacity}
 				</strong>
 				{latest ? (
 					<>
@@ -82,8 +95,11 @@ export function Journal({
 	selected,
 	select,
 }: Props & { selected: number | undefined; select: (day: number) => void }) {
-	const report = game.reports.at(selected ? selected - 1 : -1);
-	if (!report) return <p>{copy.noDays}</p>;
+	const [scope, setScope] = useState(0);
+	const summary = game.reports.at(selected ? selected - 1 : -1);
+	if (!summary) return <p>{copy.noDays}</p>;
+	const outletReport = summary.outlets?.find((item) => item.outletId === scope);
+	const report: Report = outletReport ?? summary;
 	const money = moneyFormatter(locale);
 	return (
 		<section
@@ -115,6 +131,31 @@ export function Journal({
 				<h2>
 					{copy.report} {report.day}
 				</h2>
+				{summary.outlets ? (
+					<label>
+						{copy.reportScope}
+						<select
+							value={outletReport?.outletId ?? 0}
+							onChange={(event) => {
+								setScope(Number(event.currentTarget.value));
+							}}
+						>
+							<option value={0}>{copy.networkReport}</option>
+							{summary.outlets.map((row) => (
+								<option
+									key={row.outletId}
+									value={row.outletId}
+								>
+									{copy[row.outletType]} {row.outletId}
+								</option>
+							))}
+						</select>
+					</label>
+				) : (
+					<p>
+						{copy.outletReport} · {copy.kiosk} 1
+					</p>
+				)}
 			</div>
 			<dl className={styles.metrics}>
 				{(['revenueCents', 'costCents', 'grossCents', 'cashCents'] as const).map((key) => (
@@ -145,7 +186,36 @@ export function Journal({
 						<dd>{report[key]}</dd>
 					</div>
 				))}
+				{summary.outlets && (
+					<div>
+						<dt>{copy.finance.average}</dt>
+						<dd>
+							{report.purchases
+								? money(
+										(BigInt(report.revenueCents) + BigInt(report.purchases) / 2n) /
+											BigInt(report.purchases)
+									)
+								: copy.finance.noValue}
+						</dd>
+					</div>
+				)}
 			</dl>
+			{!outletReport && summary.outlets?.some((item) => item.rent?.status === 'unpaid') && (
+				<p role='status'>{copy.bankrupt}</p>
+			)}
+			{outletReport && (
+				<details className={styles.financeDetails}>
+					<summary>{copy.endingUnits}</summary>
+					<ul>
+						{outletReport.endingStock.map(([id, quantity, cost]) => (
+							<li key={id}>
+								{catalog.find((item) => item.id === id)?.name[locale === 'ru' ? 'ru' : 'en']} ·{' '}
+								{quantity} · {money(cost)}
+							</li>
+						))}
+					</ul>
+				</details>
+			)}
 			{report.rent?.status === 'unpaid' && (
 				<p role='status'>
 					{copy.bankrupt} {copy.finance.balanceAtPayment} {money(report.rent.balanceCents)}.

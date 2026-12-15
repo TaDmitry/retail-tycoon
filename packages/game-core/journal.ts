@@ -10,6 +10,8 @@ export const operationNames = {
 	rent: { ru: 'Оплата аренды', en: 'Rent payment' },
 	unpaid: { ru: 'Неоплаченная аренда', en: 'Unpaid rent' },
 	withdraw: { ru: 'Личный вывод', en: 'Personal withdrawal' },
+	upgrade: { ru: 'Улучшение ларька', en: 'Kiosk upgrade' },
+	open: { ru: 'Открытие магазина', en: 'Store opening' },
 	advance: { ru: 'Проведение дня', en: 'Day closing' },
 } as const;
 export type OperationType = keyof typeof operationNames;
@@ -18,6 +20,8 @@ export const sourceByType = {
 	buy: 'manual',
 	price: 'manual',
 	withdraw: 'manual',
+	upgrade: 'manual',
+	open: 'manual',
 	sale: 'simulation',
 	advance: 'simulation',
 	rent: 'contract',
@@ -27,6 +31,7 @@ export const contributionFields = [
 	'revenue',
 	'costOfGoods',
 	'operating',
+	'expansion',
 	'inflow',
 	'outflow',
 	'purchased',
@@ -118,13 +123,13 @@ export function operationRows({
 	intent,
 	result,
 }: VerifiedCommand): Operation[] {
-	const row = (type: OperationType, order: number): Operation => ({
+	const row = (type: OperationType, order: number, scope = outletId): Operation => ({
 		...zeroContribution,
 		id: commandId + ':' + String(order),
 		commandId,
 		revision,
 		day,
-		outletId,
+		outletId: scope,
 		type,
 		order,
 	});
@@ -153,39 +158,52 @@ export function operationRows({
 		];
 	if (result.kind === 'withdraw')
 		return [{ ...row('withdraw', 1), outflow: result.amountCents, withdrawn: result.amountCents }];
+	if (result.kind === 'open' || result.kind === 'upgrade')
+		return [{ ...row(result.kind, 1), outflow: result.amountCents, expansion: result.amountCents }];
 	if (result.kind === 'advance') {
-		const rows = result.lines.flatMap(([productId, , quantity, unitCents, costOfGoods], index) => {
-			if (!quantity) return [];
-			const revenue = Number(BigInt(quantity) * BigInt(unitCents));
-			return [
-				{
-					...row('sale', index + 1),
-					productId,
-					quantity,
-					unitCents,
-					inventoryQuantity: -quantity,
-					inventoryCents: -costOfGoods,
-					revenue,
-					inflow: revenue,
-					costOfGoods,
-				},
-			];
-		});
-		const { report } = result;
-		const operations: Operation[] = rows;
-		if (report.rent) {
-			const { amountCents, balanceCents, status } = report.rent;
-			const paid = status === 'paid' ? amountCents : 0;
-			operations.push({
-				...row(status === 'paid' ? 'rent' : 'unpaid', result.lines.length + 1),
-				requiredCents: amountCents,
-				balanceCents,
-				outflow: paid,
-				rent: paid,
-				operating: paid,
+		const outlets = result.outlets?.map(({ report, lines }) => ({
+			report,
+			lines,
+			id: report.outletId,
+		})) ?? [{ report: result.report, lines: result.lines, id: outletId ?? 1 }];
+		let offset = 0;
+		const operations: Operation[] = outlets.flatMap(({ lines, id }) => {
+			const sales = lines.flatMap(([productId, , quantity, unitCents, costOfGoods], index) => {
+				if (!quantity) return [];
+				const revenue = Number(BigInt(quantity) * BigInt(unitCents));
+				return [
+					{
+						...row('sale', offset + index + 1, id),
+						productId,
+						quantity,
+						unitCents,
+						inventoryQuantity: -quantity,
+						inventoryCents: -costOfGoods,
+						revenue,
+						inflow: revenue,
+						costOfGoods,
+					},
+				];
 			});
+			offset += lines.length;
+			return sales;
+		});
+		for (const [index, { report, id }] of outlets.entries()) {
+			const order = offset + index * 2 + 1;
+			if (report.rent) {
+				const { amountCents, balanceCents, status } = report.rent;
+				const paid = status === 'paid' ? amountCents : 0;
+				operations.push({
+					...row(status === 'paid' ? 'rent' : 'unpaid', order, id),
+					requiredCents: amountCents,
+					balanceCents,
+					outflow: paid,
+					rent: paid,
+					operating: paid,
+				});
+			}
+			operations.push({ ...row('advance', order + 1, id), purchases: report.purchases });
 		}
-		operations.push({ ...row('advance', result.lines.length + 2), purchases: report.purchases });
 		return operations;
 	}
 	return [];
@@ -198,7 +216,7 @@ export function finishTotals(totals: Totals): FinanceTotals {
 	return {
 		...totals,
 		gross: String(gross),
-		net: String(gross - BigInt(totals.operating)),
+		net: String(gross - BigInt(totals.operating) - BigInt(totals.expansion)),
 		average: purchases > 0n ? String((revenue + purchases / 2n) / purchases) : null,
 	};
 }
@@ -212,7 +230,9 @@ export function sumOperations(operations: Operation[]) {
 	return finishTotals(totals);
 }
 export function currentFinances(game: Game) {
-	const inventory = game.outlet.stock.reduce((sum, row) => sum + BigInt(row.totalCostCents), 0n);
+	const inventory = game.outlets
+		.flatMap((outlet) => outlet.stock)
+		.reduce((sum, row) => sum + BigInt(row.totalCostCents), 0n);
 	return {
 		business: String(game.businessCents),
 		personal: String(game.personalCents),
@@ -221,7 +241,9 @@ export function currentFinances(game: Game) {
 		inventory: String(inventory),
 		capital: String(inventory + BigInt(game.businessCents)),
 		limit: String(withdrawalLimit(game)),
-		nextRent: reservedRent(game) ? game.outlet.rent.nextDay : null,
+		nextRent: reservedRent(game)
+			? Math.min(...game.outlets.map((outlet) => outlet.rent.nextDay))
+			: null,
 	};
 }
 export function localFinance(

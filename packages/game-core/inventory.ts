@@ -1,4 +1,4 @@
-import { catalog } from './catalog.ts';
+import { catalog, kioskCatalog } from './catalog.ts';
 
 export interface Valuation {
 	quantity: number;
@@ -10,19 +10,30 @@ export interface Stock extends Valuation {
 }
 export interface Outlet {
 	id: number;
-	type: 'kiosk';
+	type: OutletType;
 	tenure: 'rented';
 	capacity: number;
 	stock: Stock[];
 }
-export const KIOSK_CAPACITY = 500;
-export function createOutlet(id: number): Outlet {
+export type OutletType = 'kiosk' | 'store';
+export const outletRules = {
+	kiosk: { capacity: 500, traffic: 80, variation: 12, rent: 30_000, products: kioskCatalog },
+	store: { capacity: 1500, traffic: 180, variation: 27, rent: 90_000, products: catalog },
+} as const;
+export const KIOSK_CAPACITY = outletRules.kiosk.capacity;
+
+export function createOutlet<T extends OutletType = 'kiosk'>(
+	id: number,
+	type = 'kiosk' as T
+): Outlet & { type: T } {
+	const rules = outletRules[type];
+
 	return {
 		id,
-		type: 'kiosk',
+		type,
 		tenure: 'rented',
-		capacity: KIOSK_CAPACITY,
-		stock: catalog.map((product) => ({
+		capacity: rules.capacity,
+		stock: rules.products.map((product) => ({
 			productId: product.id,
 			quantity: 0,
 			totalCostCents: 0,

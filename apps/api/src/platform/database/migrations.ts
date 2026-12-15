@@ -18,6 +18,17 @@ const migrations: Record<string, Migration> = {
 	'003_game': gameMigration,
 	'004_ledger': ledgerMigration,
 	'005_finance': financeMigration,
+	'006_progression': {
+		async up(db) {
+			await sql`
+alter table retail_tycoon.ledger drop constraint ledger_operation_scope;
+alter table retail_tycoon.ledger add constraint ledger_operation_scope check (
+ (kind = 'withdraw' and outlet_id is null) or kind = 'advance'
+ or (kind not in ('withdraw', 'advance') and outlet_id is not null)
+);
+`.execute(db);
+		},
+	},
 };
 
 export async function migrateDatabase(db: Database): Promise<number> {

@@ -5,12 +5,15 @@ import { test } from 'node:test';
 import {
 	type Command,
 	defaultFilter,
+	developmentQuote,
 	execute,
 	type FinanceFilter,
 	type FinanceView,
+	freeSpace,
 	type Game,
 	isGame,
 	localFinance,
+	outletRules,
 	reconcile,
 	snapshot,
 	version,
@@ -190,7 +193,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	};
 	await race(start);
 	const original = await readGame(sessionCookie);
-	const { reports, opening, rentFromRevision, ...legacyBase } = original;
+	const { reports, opening, rentFromRevision, outlets, expansionCents, ...legacyBase } = original;
 	const legacy = {
 		...legacyBase,
 		operations: [],
@@ -232,7 +235,8 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	const {
 		opening: freshOpening,
 		rentFromRevision: nextRentFromRevision,
-		outlet: { rent, ...kiosk },
+		outlets: [{ rent, openedDay, ...kiosk }],
+		expansionCents: freshExpansion,
 		...freshState
 	} = snapshot(next);
 	const openingPosition = {
@@ -241,7 +245,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		personalCents: 1700,
 		outlet: {
 			...kiosk,
-			stock: next.outlet.stock.map((row) =>
+			stock: next.outlets[0].stock.map((row) =>
 				row.productId === 'bread'
 					? { ...row, quantity: 40, totalCostCents: 4000, retailCents: 137 }
 					: row
@@ -258,10 +262,12 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 				state: unknown;
 			}>`select state from retail_tycoon.game where owner_id=${initialOwner.id}`.execute(migration)
 		).rows[0]?.state;
-	const converted = {
+	const converted: Game = {
 		...next,
-		...openingPosition,
-		outlet: { ...openingPosition.outlet, rent },
+		revision: openingPosition.revision,
+		businessCents: openingPosition.businessCents,
+		personalCents: openingPosition.personalCents,
+		outlets: [{ ...openingPosition.outlet, rent, openedDay }],
 		rentFromRevision: openingPosition.revision,
 		opening: openingPosition,
 	};
@@ -296,7 +302,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 				command_id: string;
 				kind: string;
 				day: number;
-				outlet_id: number;
+				outlet_id: number | null;
 				intent: unknown;
 				result: unknown;
 			}>`select game_id,revision,command_id,kind,day,outlet_id,intent,result
@@ -333,14 +339,16 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		...converted,
 		revision: 12,
 		businessCents: 984_800,
-		outlet: {
-			...converted.outlet,
-			stock: converted.outlet.stock.map((row) => {
-				if (row.productId === 'bread') return { ...row, quantity: 140, totalCostCents: 14_000 };
-				if (row.productId === 'milk') return { ...row, quantity: 10, totalCostCents: 1200 };
-				return row;
-			}),
-		},
+		outlets: [
+			{
+				...converted.outlets[0],
+				stock: converted.outlets[0].stock.map((row) => {
+					if (row.productId === 'bread') return { ...row, quantity: 140, totalCostCents: 14_000 };
+					if (row.productId === 'milk') return { ...row, quantity: 10, totalCostCents: 1200 };
+					return row;
+				}),
+			},
+		],
 	});
 	assert.deepEqual(await storedState(), snapshot(next));
 	assert.deepEqual(await ledger(), [
@@ -363,7 +371,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		retailCents: 99,
 	} satisfies Command;
 	await compete(change);
-	assert.equal(next.outlet.stock[0]?.retailCents, 99);
+	assert.equal(next.outlets[0].stock[0]?.retailCents, 99);
 	assert.deepEqual(await (await post(paid)).json(), { game: next });
 	assert.equal((await ledger()).length, 2);
 	const day = { ...intent(next), kind: 'advance', day: 1 } satisfies Command;
@@ -393,7 +401,11 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	};
 	const accept = async (cmd: Command) => {
 		const response = await post(cmd);
-		assert.equal(response.status, 201);
+		assert.equal(
+			response.status,
+			201,
+			response.ok ? undefined : (((await response.json()) as { code?: string }).code ?? cmd.kind)
+		);
 		next = ((await response.json()) as { game: Game }).game;
 	};
 	assert.equal((await request(financePath(next))).status, 401);
@@ -414,7 +426,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		await accept({ ...intent(next), kind: 'advance', day: next.day });
 	}
 	assert(withdrawalLimit(next) >= 2);
-	const writeSnapshot = async (state: ReturnType<typeof snapshot>) => {
+	const writeSnapshot = async (state: object) => {
 		await sql`update retail_tycoon.game set state=${JSON.stringify(state)}::jsonb
 			where owner_id=${initialOwner.id}`.execute(migration);
 	};
@@ -462,10 +474,16 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		'blocks new commands after a price-only difference without changing the save',
 		async () => {
 			const before = snapshot(next);
-			const item = next.outlet.stock[0];
+			const item = next.outlets[0].stock[0];
 			assert(item);
-			const stock = [{ ...item, retailCents: item.retailCents + 1 }, ...next.outlet.stock.slice(1)];
-			const changed = { ...before, outlet: { ...before.outlet, stock } };
+			const stock = [
+				{ ...item, retailCents: item.retailCents + 1 },
+				...next.outlets[0].stock.slice(1),
+			];
+			const changed: ReturnType<typeof snapshot> = {
+				...before,
+				outlets: [{ ...before.outlets[0], stock }],
+			};
 			await writeSnapshot(changed);
 			const existing = await ledger();
 			try {
@@ -474,15 +492,17 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 				assert(
 					view.audit.differences.some(
 						(row) =>
-							row.field === 'retailPrice' && row.productId === item.productId && row.delta === '1'
+							row.field === 'outlet.1.retailPrice' &&
+							row.productId === item.productId &&
+							row.delta === '1'
 					)
 				);
 				const current = await readGame(sessionCookie);
 				assert.equal(current.businessCents, next.businessCents);
 				assert.equal(current.personalCents, next.personalCents);
 				assert.deepEqual(
-					current.outlet.stock.map((row) => row.totalCostCents),
-					next.outlet.stock.map((row) => row.totalCostCents)
+					current.outlets[0].stock.map((row) => row.totalCostCents),
+					next.outlets[0].stock.map((row) => row.totalCostCents)
 				);
 				assert.deepEqual(snapshot(current), changed);
 				assert.equal((await post(paid)).status, 201);
@@ -543,7 +563,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	for (const filter of [
 		defaultFilter,
 		{ ...defaultFilter, page: 2 },
-		{ ...defaultFilter, query: 'Хлеб', from: 5, to: 30, scope: 1, order: 'oldest' },
+		{ ...defaultFilter, query: 'РҐР»РµР±', from: 5, to: 30, scope: 1, order: 'oldest' },
 		{ ...defaultFilter, query: 'bread', page: 2 },
 		{ ...defaultFilter, scope: 'business' },
 		{ ...defaultFilter, query: closeWinner.commandId },
@@ -591,6 +611,162 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	assert.deepEqual(await readGame(sessionCookie), next);
 	assert.deepEqual(await ledger(), journalBeforeRestart);
 	assert.equal((await finance()).total?.rent, '30000');
+
+	await context.test(
+		'continues a V4 journal through both developments and reconciles SQL by store after restart',
+		async () => {
+			for (const product of outletRules.kiosk.products) {
+				await accept({
+					...intent(next),
+					kind: 'price',
+					productId: product.id,
+					retailCents: Math.round(product.marketCents + product.costCents / 2),
+				});
+			}
+			while (developmentQuote(next, 'upgrade', 1).error) {
+				assert(next.day < 100, 'The kiosk can earn enough within the campaign');
+				let space = freeSpace(next.outlets[0]);
+				const lines = outletRules.kiosk.products.flatMap((product) => {
+					const current =
+						next.outlets[0].stock.find((item) => item.productId === product.id)?.quantity ?? 0;
+					const quantity = Math.max(0, Math.min(space, 2 * product.baseDemand - current));
+					space -= quantity;
+					return quantity > 0
+						? [{ productId: product.id, quantity, unitCents: product.costCents }]
+						: [];
+				});
+				if (lines.length) await accept({ ...intent(next), kind: 'buy', lines });
+				await accept({ ...intent(next), kind: 'advance', day: next.day });
+			}
+			const {
+				outlets: [first],
+				expansionCents,
+				...state
+			} = snapshot(next);
+			const { openedDay, ...outlet } = first;
+			const old = { ...state, format: 4, outlet };
+			const historical = await ledger();
+			await writeSnapshot(old);
+			assert.deepEqual(await readGame(sessionCookie), next);
+			assert.deepEqual(await storedState(), old);
+			const unlisted = await post({
+				...intent(next),
+				kind: 'buy',
+				lines: [{ productId: 'eggs', quantity: 1, unitCents: 200 }],
+			});
+			assert.equal(unlisted.status, 422);
+			assert.equal(((await unlisted.json()) as { code: string }).code, 'product');
+			assert.deepEqual(await storedState(), old);
+			const upgrade = { ...intent(next), kind: 'upgrade' } satisfies Command;
+			assert.equal((await request(gamePath, { body: upgrade, cookie: otherCookie })).status, 412);
+			await rollback(upgrade);
+			await compete(upgrade);
+			assert.equal(next.stage, 'store');
+			assert.deepEqual(next.outlets[0].stock.slice(0, 14), first.stock);
+			await accept({ ...intent(next), outletId: null, kind: 'advance', day: next.day });
+
+			const open = { ...intent(next), outletId: 2, kind: 'open' } satisfies Command;
+			await rollback(open);
+			await compete(open);
+			assert.equal(next.stage, 'chain');
+			assert.equal(next.outlets[1]?.rent.nextDay, next.day + 29);
+			const order = {
+				...intent(next),
+				kind: 'buy',
+				lines: [{ productId: 'bread', quantity: 100, unitCents: 100 }],
+			} satisfies Command;
+			assert.equal((await post({ ...order, outletId: 3 })).status, 422);
+			const orders = [order, { ...order, commandId: randomUUID(), outletId: 2 }];
+			const statuses = await Promise.all(orders.map(post));
+			assert.deepEqual(statuses.map((response) => response.status).sort(), [201, 412]);
+			next = await readGame(sessionCookie);
+			const rejected = orders[statuses.findIndex(({ status }) => status === 412)];
+			assert(rejected);
+			await accept({ ...rejected, ...intent(next), outletId: rejected.outletId });
+			const closing = {
+				...intent(next),
+				outletId: null,
+				kind: 'advance',
+				day: next.day,
+			} satisfies Command;
+			await rollback(closing);
+			await accept(closing);
+			assert.equal(next.revision, closing.revision + 1);
+			assert.deepEqual(
+				next.reports.at(-1)?.outlets?.map(({ outletId }) => outletId),
+				[1, 2]
+			);
+
+			const records = await ledger();
+			assert.deepEqual(records.slice(0, historical.length), historical);
+			const restored = reconcile(
+				next,
+				records.map((row) => ({
+					commandId: row.command_id,
+					revision: row.revision,
+					day: row.day,
+					outletId: row.outlet_id,
+					kind: row.kind,
+					intent: row.intent,
+					result: row.result,
+				}))
+			);
+			assert.equal(restored.audit.status, 'limited');
+			for (const filter of [
+				defaultFilter,
+				{ ...defaultFilter, scope: 1 },
+				{ ...defaultFilter, scope: 2 },
+				{ ...defaultFilter, scope: 'business' },
+				{ ...defaultFilter, query: closing.commandId },
+				{ ...defaultFilter, scope: 2, type: 'open' },
+			] satisfies FinanceFilter[]) {
+				assert.deepEqual(
+					await finance(filter),
+					localFinance(next, restored.commands, restored.audit, filter)
+				);
+			}
+			assert.equal((await finance({ scope: 1 })).period?.expansion, '300000');
+			assert.equal((await finance({ scope: 2 })).period?.expansion, '500000');
+			assert.equal((await finance()).total?.expansion, '800000');
+
+			const before = snapshot(next);
+			const altered = structuredClone(before);
+			const a = altered.outlets[0].stock[0];
+			const b = altered.outlets[1]?.stock[0];
+			assert(a && b && b.quantity >= 10);
+			a.quantity += 10;
+			a.totalCostCents += 1000;
+			b.quantity -= 10;
+			b.totalCostCents -= 1000;
+			await writeSnapshot(altered);
+			const mismatch = await finance();
+			assert.equal(mismatch.total, null);
+			assert.deepEqual(
+				mismatch.audit.differences.map(({ field }) => field),
+				[
+					'outlet.1.stockQuantity',
+					'outlet.1.stockCost',
+					'outlet.2.stockQuantity',
+					'outlet.2.stockCost',
+				]
+			);
+			assert.equal(
+				(await post({ ...intent(next), kind: 'price', productId: 'bread', retailCents: 140 }))
+					.status,
+				422
+			);
+			assert.deepEqual(await ledger(), records);
+			await writeSnapshot(before);
+			await app.close();
+			runtime = createDatabase(loadDatabaseConfig(process.env, 'retail_runtime'), logger);
+			app = await createApplication(runtime, config, logger);
+			await app.listen(0, '127.0.0.1');
+			base = (await app.getUrl()) + '/internal/auth/';
+			assert.deepEqual(await readGame(sessionCookie), next);
+			assert.equal((await finance({ scope: 2 })).audit.status, 'limited');
+			assert.deepEqual(await ledger(), records);
+		}
+	);
 
 	await writeIntent(paid.commandId, { ...paid, lines: {} });
 	assert.equal((await finance()).audit.status, 'mismatch');
