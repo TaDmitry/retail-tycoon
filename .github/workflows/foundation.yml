@@ -39,6 +39,17 @@ jobs:
       - run: pnpm db:migrate
       - run: pnpm test:db
       - run: pnpm test:e2e
+        id: e2e
+      - name: Upload failed guest progression diagnostics
+        if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: guest-progression-e2e
+          path: |
+            apps/web/test-results/finance-guest-develops-two-*-reports-and-finance-filters-*/trace.zip
+            apps/web/test-results/finance-guest-develops-two-*-reports-and-finance-filters-*/error-context.md
+          retention-days: 3
+          if-no-files-found: ignore
       - if: always()
         run: |
           if test -f infra/.env.local; then

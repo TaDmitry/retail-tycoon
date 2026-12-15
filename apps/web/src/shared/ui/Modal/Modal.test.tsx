@@ -1,11 +1,36 @@
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { fireEvent, render, screen, waitFor } from '@/shared/lib/tests/render';
+import { act, fireEvent, render, screen, waitFor } from '@/shared/lib/tests/render';
 
 import { Modal } from './Modal';
 
 describe('Modal', () => {
+	it('keeps focus on a dialog action selected during the entrance animation', async () => {
+		vi.useFakeTimers();
+		try {
+			render(
+				<Modal
+					aria-label='Confirm action'
+					setIsModalOpened={vi.fn()}
+				>
+					<button type='button'>Confirm</button>
+				</Modal>
+			);
+			const action = screen.getByRole('button', { name: 'Confirm' });
+			action.focus();
+			expect(action).toHaveFocus();
+
+			await act(async () => {
+				await vi.runOnlyPendingTimersAsync();
+			});
+
+			expect(action).toHaveFocus();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('traps focus, closes once on Escape, locks scroll, and restores the opener on unmount', async () => {
 		const user = userEvent.setup();
 		const setIsModalOpened = vi.fn();
