@@ -67,6 +67,10 @@ async function fixture(page: Page, mode: 'account' | 'guest', baseURL: string | 
 		});
 		expect(creation.status()).toBe(201);
 		game = ((await creation.json()) as { game: Game }).game;
+		// The finance assertions require profit from the first day. Seed the new save before any command.
+		expect(game.revision).toBe(1);
+		game = { ...game, seed };
+		await updateAccountFixture(game, snapshot(game));
 	}
 	async function post(intent: Intent, outletId: number | null) {
 		const cmd: Command = {

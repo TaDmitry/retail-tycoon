@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import {
+	availableBusiness,
 	type Command,
 	defaultFilter,
 	developmentQuote,
@@ -15,6 +16,7 @@ import {
 	localFinance,
 	outletRules,
 	reconcile,
+	reservedRent,
 	snapshot,
 	version,
 	withdrawalLimit,
@@ -226,7 +228,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	});
 	assert.deepEqual(await readGame(sessionCookie), original);
 	await race(replace);
-	let next = await readGame(sessionCookie);
+	let next: Game = await readGame(sessionCookie);
 	assert.notEqual(next.id, original.id);
 	assert.equal((await request(gamePath, { cookie: sessionCookie, body: replace })).status, 412);
 	assert.deepEqual(await readGame(sessionCookie), next);
@@ -252,7 +254,14 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 			),
 		},
 	};
-	const legacyV2 = { ...freshState, ...openingPosition, format: 2, operations: [] };
+	// Set the demand seed in the opening fixture before recording any economic commands.
+	const legacyV2 = {
+		...freshState,
+		...openingPosition,
+		seed: '00000000-0000-4000-8000-000000000010',
+		format: 2,
+		operations: [],
+	};
 	await sql`update retail_tycoon.game set state=${JSON.stringify(legacyV2)}::jsonb where owner_id=${initialOwner.id}`.execute(
 		migration
 	);
@@ -264,6 +273,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		).rows[0]?.state;
 	const converted: Game = {
 		...next,
+		seed: legacyV2.seed,
 		revision: openingPosition.revision,
 		businessCents: openingPosition.businessCents,
 		personalCents: openingPosition.personalCents,
@@ -322,9 +332,30 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	assert.deepEqual(await ledger(), []);
 	await rollback(buy);
 	assert.deepEqual(await storedState(), legacyV2);
+	const commandContext = (cmd: Command) => {
+		const outlet = next.outlets.find(({ id }) => id === cmd.outletId);
+		return JSON.stringify({
+			seed: next.seed,
+			day: next.day,
+			revision: cmd.revision,
+			kind: cmd.kind,
+			outletId: cmd.outletId,
+			businessCents: next.businessCents,
+			reservedRentCents: reservedRent(next),
+			availableCents: availableBusiness(next),
+			withdrawalLimitCents: withdrawalLimit(next),
+			freeSpace: outlet && freeSpace(outlet),
+			lines:
+				cmd.kind === 'buy' &&
+				cmd.lines.map((line) => ({
+					...line,
+					inStock: outlet?.stock.find(({ productId }) => productId === line.productId)?.quantity,
+				})),
+		});
+	};
 	const compete = async (cmd: Command) => {
 		const results = await Promise.all([post(cmd), post({ ...cmd, commandId: randomUUID() })]);
-		assert.deepEqual(results.map((r) => r.status).sort(), [201, 412]);
+		assert.deepEqual(results.map((r) => r.status).sort(), [201, 412], commandContext(cmd));
 		const winner = (await ledger()).at(-1)?.intent as Command;
 		const expectedResult = execute(next, winner);
 		assert('game' in expectedResult);
@@ -404,7 +435,11 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		assert.equal(
 			response.status,
 			201,
-			response.ok ? undefined : (((await response.json()) as { code?: string }).code ?? cmd.kind)
+			response.ok
+				? undefined
+				: (((await response.json()) as { code?: string }).code ?? 'Unknown failure') +
+						' ' +
+						commandContext(cmd)
 		);
 		next = ((await response.json()) as { game: Game }).game;
 	};
@@ -416,15 +451,32 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		400
 	);
 	assert.equal((await finance()).audit.status, 'limited');
-	await accept({ ...intent(next), kind: 'price', productId: 'bread', retailCents: 125 });
+	const bread = outletRules.kiosk.products.find(({ id }) => id === 'bread');
+	assert(bread);
+	await accept({ ...intent(next), kind: 'price', productId: bread.id, retailCents: 125 });
+	// Keep bread on sale and generate enough purchases and sales to exercise pagination.
+	const targetBreadStock = 140;
 	for (let day = 3; day < 30; day++) {
-		await accept({
-			...intent(next),
-			kind: 'buy',
-			lines: [{ productId: 'bread', quantity: 25, unitCents: 100 }],
-		});
-		await accept({ ...intent(next), kind: 'advance', day: next.day });
+		const outlet = next.outlets[0];
+		const inStock: number | undefined = outlet.stock.find(
+			({ productId }) => productId === bread.id
+		)?.quantity;
+		assert(inStock !== undefined);
+		const quantity = Math.min(
+			targetBreadStock - inStock,
+			freeSpace(outlet),
+			Math.floor(availableBusiness(next) / bread.costCents)
+		);
+		if (quantity > 0) {
+			await accept({
+				...intent(next),
+				kind: 'buy',
+				lines: [{ productId: bread.id, quantity, unitCents: bread.costCents }],
+			});
+		}
+		await accept({ ...intent(next), kind: 'advance', day });
 	}
+	assert.equal(next.day, 30);
 	assert(withdrawalLimit(next) >= 2);
 	const writeSnapshot = async (state: object) => {
 		await sql`update retail_tycoon.game set state=${JSON.stringify(state)}::jsonb
@@ -932,6 +984,49 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 			assert.equal((await finance({ scope: 2 })).period?.rent, '90000');
 		}
 	);
+
+	await context.test('rejects a purchase above available capacity without a write', async () => {
+		assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
+		const fresh = await readGame(sessionCookie);
+		assert.deepEqual(await ledger(), []);
+		const quantity = legacyV2.outlet.capacity - 22;
+		const stock = legacyV2.outlet.stock.map((row) => {
+			return row.productId === bread.id
+				? { ...row, quantity, totalCostCents: quantity * bread.costCents }
+				: row;
+		});
+		await writeSnapshot({
+			...legacyV2,
+			id: fresh.id,
+			revision: fresh.revision,
+			outlet: { ...legacyV2.outlet, stock },
+		});
+		next = await readGame(sessionCookie);
+		assert.equal(freeSpace(next.outlets[0]), 22);
+		const before = next;
+		const stored = await storedState();
+		const journal = await ledger();
+		const purchase = (quantity: number): Command => ({
+			...intent(next),
+			kind: 'buy',
+			lines: [{ productId: bread.id, quantity, unitCents: bread.costCents }],
+		});
+		const rejected = await post(purchase(25));
+		assert.equal(rejected.status, 422);
+		assert.equal(((await rejected.json()) as { code: string }).code, 'capacity');
+		assert.deepEqual(await readGame(sessionCookie), before);
+		assert.deepEqual(await storedState(), stored);
+		assert.deepEqual(await ledger(), journal);
+
+		const accepted = purchase(22);
+		await accept(accepted);
+		assert.equal(freeSpace(next.outlets[0]), 0);
+		assert.equal(next.revision, before.revision + 1);
+		assert.equal(next.businessCents, before.businessCents - 22 * bread.costCents);
+		const recorded = await ledger();
+		assert.equal(recorded.length, journal.length + 1);
+		assert.deepEqual(recorded.at(-1)?.intent, accepted);
+	});
 
 	const wrongPassword = await request('login', { body: { email, password: 'wrong' } });
 	const missingUser = await request('login', {
