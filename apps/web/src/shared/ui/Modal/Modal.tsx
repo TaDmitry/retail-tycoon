@@ -102,8 +102,6 @@ export function Modal({
 	}, [instantClose, preventClose, setIsModalOpened]);
 
 	const { contentRef, handlers } = useModalAccessibility({
-		isOpen: state.isOpen,
-		isActive: state.isOpen || state.isClosing,
 		returnFocusTo,
 		onRequestClose,
 		closeWithAnimation,
@@ -111,7 +109,7 @@ export function Modal({
 
 	useEffect(() => {
 		const openTimer = setTimeout(() => {
-			dispatch({ type: 'OPEN', withBackground });
+			if (!closeRequestedRef.current) dispatch({ type: 'OPEN', withBackground });
 		}, 0);
 
 		return () => {

@@ -35,8 +35,6 @@ function getFocusableElements(container: HTMLElement) {
 export type CloseFn = () => void;
 
 export interface UseModalAccessibilityProps {
-	isOpen: boolean;
-	isActive: boolean;
 	returnFocusTo?: HTMLElement;
 	alignElement?: 'start' | 'center';
 	onRequestClose?: (fn: CloseFn) => void;
@@ -44,8 +42,6 @@ export interface UseModalAccessibilityProps {
 }
 
 export function useModalAccessibility({
-	isOpen,
-	isActive,
 	returnFocusTo,
 	alignElement = 'center',
 	onRequestClose,
@@ -59,7 +55,8 @@ export function useModalAccessibility({
 
 		document.body.style.overflow = 'hidden';
 
-		const overlay = contentRef.current?.parentElement;
+		const content = contentRef.current;
+		const overlay = content?.parentElement;
 		const siblings: HTMLElement[] = [];
 		for (let node = overlay; node && node !== document.body; node = node.parentElement) {
 			for (const element of Array.from(node.parentElement?.children ?? [])) {
@@ -68,6 +65,7 @@ export function useModalAccessibility({
 			}
 		}
 		for (const sibling of siblings) sibling.setAttribute('inert', '');
+		if (content && !content.contains(document.activeElement)) content.focus();
 
 		return () => {
 			for (const sibling of siblings) sibling.removeAttribute('inert');
@@ -82,13 +80,7 @@ export function useModalAccessibility({
 		}
 	}, [onRequestClose, closeWithAnimation]);
 
-	useEffect(() => {
-		if (isOpen && contentRef.current) {
-			contentRef.current.focus();
-		}
-	}, [isOpen]);
-
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const onDocumentKeyDown = (event: KeyboardEvent) => {
 			if (event.key === 'Escape') {
 				if (alignElement !== 'start') {
@@ -134,14 +126,12 @@ export function useModalAccessibility({
 			}
 		};
 
-		if (isActive) {
-			document.addEventListener('keydown', onDocumentKeyDown);
-		}
+		document.addEventListener('keydown', onDocumentKeyDown);
 
 		return () => {
 			document.removeEventListener('keydown', onDocumentKeyDown);
 		};
-	}, [alignElement, closeWithAnimation, isActive]);
+	}, [alignElement, closeWithAnimation]);
 
 	const handleOverlayClick = useCallback(
 		(event: ReactMouseEvent<HTMLDivElement>) => {

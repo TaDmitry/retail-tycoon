@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parseEnv } from 'node:util';
 
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import {
 	type Command,
 	createGame,
@@ -21,6 +21,14 @@ import {
 } from '@retail-tycoon/game-core';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+async function confirmWithKeyboard(page: Page, dialog: Locator, name: string) {
+	await expect(dialog).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(dialog.getByRole('button', { name, exact: true })).toBeFocused();
+	await page.keyboard.press('Enter');
+}
+
 const slot = 'retail.guest';
 const seed = '00000000-0000-4000-8000-000000000001';
 // A single test account per worker keeps the production registration rate limit in scope.
@@ -182,7 +190,7 @@ for (const mode of ['guest', 'account'] as const) {
 			await button(page, 'Development').press('Enter');
 			await button(page, 'Review kiosk upgrade').press('Enter');
 			const modal = page.getByRole('dialog', { name: 'Review kiosk upgrade' });
-			await expect(modal).toBeVisible();
+			await expect(modal).toBeFocused();
 			await page.mouse.click(1, 1);
 			await expect(modal).toBeVisible();
 			await fits(page);
@@ -199,10 +207,11 @@ for (const mode of ['guest', 'account'] as const) {
 
 			await button(page, 'Development').press('Enter');
 			await button(page, 'Review second store opening').press('Enter');
-			await page
-				.getByRole('dialog')
-				.getByRole('button', { name: 'Confirm development' })
-				.press('Enter');
+			await confirmWithKeyboard(
+				page,
+				page.getByRole('dialog', { name: 'Review second store opening' }),
+				'Confirm development'
+			);
 			await expect(page.getByText('Second store opened.')).toBeVisible();
 			await expect(page.getByText('Both stores are open.')).toBeFocused();
 			const opened = await game.refresh();
@@ -214,7 +223,11 @@ for (const mode of ['guest', 'account'] as const) {
 			await button(page, 'Purchases').press('Enter');
 			await page.getByRole('textbox', { name: /Quantity.*Bread/u }).fill('50');
 			await button(page, 'Review order').press('Enter');
-			await button(page, 'Confirm purchase').press('Enter');
+			await confirmWithKeyboard(
+				page,
+				page.getByRole('dialog', { name: 'Review order' }),
+				'Confirm purchase'
+			);
 			await expect(page.getByText('Order received. Inventory updated.')).toBeVisible();
 			await button(page, 'Inventory').press('Enter');
 			await page.getByRole('button', { name: /Edit price.*Bread/u }).press('Enter');

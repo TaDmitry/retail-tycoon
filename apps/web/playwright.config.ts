@@ -17,7 +17,7 @@ if (!databaseURL) throw new Error('Configure infra/.env.local before running pro
 export default defineConfig({
 	testDir: './e2e',
 	forbidOnly: Boolean(process.env.CI),
-	use: { baseURL, trace: 'retain-on-failure' },
+	use: { baseURL, trace: { mode: 'retain-on-failure', sources: false } },
 	projects: [
 		{ name: 'desktop', use: { ...devices['Desktop Chrome'] } },
 		{
