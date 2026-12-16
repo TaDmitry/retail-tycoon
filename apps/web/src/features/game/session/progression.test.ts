@@ -9,6 +9,7 @@ import {
 	developmentQuote,
 	encodeGuest,
 	type Entry,
+	entryCore,
 	execute,
 	type Game,
 	inspectGuest,
@@ -186,12 +187,22 @@ it('earns both transitions from real trades and continues an intact V4 journal',
 		outlets: [first],
 		expansionCents,
 		rules,
+		adaptFromRevision,
+		forecasts,
+		forecastBasis,
 		...old
 	} = snapshot(game);
 	const { openedDay, ...outlet } = first;
-	const original = decodeGuest({ ...old, format: 4, outlet, operations: entries });
-	expect(original?.game).toEqual(game);
-	const priorHistory = original?.commands.flatMap((item) => item.commandId);
+	const original = decodeGuest({ ...old, format: 4, outlet, operations: entries.map(entryCore) });
+	if (!original) throw Error('Missing migrated V4');
+	expect(original.game).toMatchObject({
+		...old,
+		reports: game.reports,
+		adaptFromRevision: game.revision,
+	});
+	game = original.game;
+	entries.splice(0, entries.length, ...original.entries);
+	const priorHistory = original.commands.flatMap((item) => item.commandId);
 	const priorReports = game.reports;
 
 	game = apply(game, { kind: 'upgrade' }, 1, entries).game;
@@ -231,9 +242,9 @@ it('earns both transitions from real trades and continues an intact V4 journal',
 	const restored = decodeGuest(JSON.parse(encodeGuest(game, entries)));
 	if (!restored) throw Error('Failed restore');
 	expect(restored.game).toEqual(game);
-	expect(
-		restored.commands.slice(0, priorHistory?.length).map(({ commandId }) => commandId)
-	).toEqual(priorHistory);
+	expect(restored.commands.slice(0, priorHistory.length).map(({ commandId }) => commandId)).toEqual(
+		priorHistory
+	);
 	const finance = localFinance(game, restored.commands, restored.audit, {
 		...defaultFilter,
 		scope: 2,

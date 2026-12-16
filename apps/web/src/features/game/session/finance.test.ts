@@ -6,6 +6,7 @@ import {
 	defaultFilter,
 	encodeGuest,
 	type Entry,
+	entryCore,
 	execute,
 	type Game,
 	inspectGuest,
@@ -131,6 +132,9 @@ it('preserves sales on the bankruptcy day and leaves the failed payment outside 
 		outlets: [{ rent, openedDay, ...outlet }],
 		expansionCents,
 		rules,
+		adaptFromRevision,
+		forecasts,
+		forecastBasis,
 		...base
 	} = start();
 	outlet.stock[0] = { productId: 'bread', quantity: 20, totalCostCents: 2000, retailCents: 400 };
@@ -192,9 +196,12 @@ it('migrates V3 without retroactive rent or reserve and detects gaps, tampering 
 		outlets: [{ rent, openedDay, ...outlet }],
 		expansionCents,
 		rules,
+		adaptFromRevision,
+		forecasts,
+		forecastBasis,
 		...old
 	} = snapshot(legacy.game);
-	const v3 = { ...old, outlet, format: 3, operations: legacy.entries };
+	const v3 = { ...old, outlet, format: 3, operations: legacy.entries.map(entryCore) };
 	const migrated = decodeGuest(v3);
 	if (!migrated) throw Error('Invalid V3 conversion');
 	expect(migrated.game.outlets[0].rent.nextDay).toBe(60);
@@ -262,6 +269,9 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		outlets: [{ rent, openedDay, ...outlet }],
 		expansionCents,
 		rules,
+		adaptFromRevision,
+		forecastBasis,
+		forecasts,
 		opening,
 		reports,
 		...base
@@ -282,9 +292,12 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		outlets: priorOutlets,
 		expansionCents: priorExpansion,
 		rules: priorRules,
+		adaptFromRevision: priorAdaptFromRevision,
+		forecastBasis: priorForecastBasis,
+		forecasts: priorForecasts,
 		...prior
 	} = snapshot(old.game);
-	const v3 = { ...prior, format: 3, outlet, operations: old.entries };
+	const v3 = { ...prior, format: 3, outlet, operations: old.entries.map(entryCore) };
 	v3.outlet = { ...outlet, stock: priorOutlets[0].stock };
 	const saved = decodeGuest(v3);
 	expect(saved?.game.businessCents).toBe(25000);
@@ -299,6 +312,9 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		outlets: completeOutlets,
 		expansionCents: completeExpansion,
 		rules: completeRules,
+		adaptFromRevision: completeAdaptFromRevision,
+		forecastBasis: completeForecastBasis,
+		forecasts: completeForecasts,
 		...complete
 	} = snapshot(year.game);
 	const {
@@ -310,7 +326,7 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		...complete,
 		format: 3,
 		outlet: completeOutlet,
-		operations: year.entries,
+		operations: year.entries.map(entryCore),
 	});
 	expect(restored?.game.status).toBe('complete');
 	expect(restored?.game.outlets[0].rent.nextDay).toBe(390);

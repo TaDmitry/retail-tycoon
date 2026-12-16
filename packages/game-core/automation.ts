@@ -1,11 +1,14 @@
 import { catalog } from './catalog.ts';
 import { safe } from './finance.ts';
+import { forecastOrder, validCoverage } from './forecast.ts';
 import { isNatural, type Outlet } from './inventory.ts';
 import { lineCost, purchase } from './purchase.ts';
 import type { Game } from './state.ts';
 import { record } from './validation.ts';
 
 interface RuleSettings {
+	mode?: 'fixed' | 'adaptive';
+	coverageDays?: number;
 	productId: string;
 	threshold: number;
 	quantity: number;
@@ -23,6 +26,7 @@ export interface AutomationRule extends RuleSettings {
 export const automationReasons = [
 	'purchased',
 	'threshold',
+	'target',
 	'price',
 	'budget',
 	'capacity',
@@ -31,6 +35,7 @@ export const automationReasons = [
 ] as const;
 export type AutomationReason = (typeof automationReasons)[number];
 export interface AutomationCheck extends AutomationRule {
+	adaptive?: { forecastScaled: number; coverageDays: number; targetStock: number; epoch: number };
 	stockBefore: number;
 	unitCents: number;
 	totalCents: number;
@@ -59,6 +64,7 @@ function compareRules(a: AutomationRule, b: AutomationRule) {
 
 function withinLimits(rule: RuleSettings, outlet: Outlet) {
 	return (
+		validRuleMode(rule.mode, rule.coverageDays) &&
 		isNatural(rule.threshold) &&
 		rule.threshold > 0 &&
 		rule.threshold <= outlet.capacity &&
@@ -70,10 +76,18 @@ function withinLimits(rule: RuleSettings, outlet: Outlet) {
 	);
 }
 
+export function validRuleMode(mode: unknown, coverageDays: unknown) {
+	return (
+		(mode === undefined && coverageDays === undefined) ||
+		((mode === 'fixed' || mode === 'adaptive') && validCoverage(coverageDays))
+	);
+}
+
 function ruleShape(value: unknown): value is AutomationRule {
 	return (
 		record(value) &&
-		Object.keys(value).length === 8 &&
+		Object.keys(value).length === (value.mode === undefined ? 8 : 10) &&
+		validRuleMode(value.mode, value.coverageDays) &&
 		typeof value.ruleId === 'string' &&
 		value.ruleId.length <= 44 &&
 		isNatural(value.outletId) &&
@@ -111,10 +125,23 @@ export function validRules(
 }
 
 export function configureRule(game: Game, outlet: Outlet, intent: RuleIntent) {
-	const { productId, threshold, quantity, maxUnitCents, maxBudgetCents, enabled } = intent;
+	const {
+		productId,
+		threshold,
+		quantity,
+		maxUnitCents,
+		maxBudgetCents,
+		enabled,
+		mode,
+		coverageDays,
+	} = intent;
 	if (!outlet.stock.some((item) => item.productId === productId))
 		return { error: 'product' as const };
-	if (!withinLimits(intent, outlet)) return { error: 'ruleError' as const };
+	if (
+		!withinLimits(intent, outlet) ||
+		(mode !== undefined && game.revision < game.adaptFromRevision)
+	)
+		return { error: 'ruleError' as const };
 	const ruleId = identity(outlet.id, productId);
 	const rule: AutomationRule = {
 		ruleId,
@@ -125,6 +152,7 @@ export function configureRule(game: Game, outlet: Outlet, intent: RuleIntent) {
 		maxUnitCents,
 		maxBudgetCents,
 		enabled,
+		...(mode === undefined ? {} : { mode, coverageDays }),
 	};
 	const rules = game.rules.filter((current) => current.ruleId !== ruleId);
 	if (rules.length >= maxRules) return { error: 'ruleError' as const };
@@ -133,17 +161,27 @@ export function configureRule(game: Game, outlet: Outlet, intent: RuleIntent) {
 	return { game: { ...game, rules }, effect: { kind: 'rule' as const, rule } };
 }
 
-function orderQuantity(rule: AutomationRule) {
-	return rule.quantity;
+function orderQuantity(game: Game, rule: AutomationRule, stockBefore: number) {
+	if (rule.mode !== 'adaptive') return { quantity: rule.quantity };
+	const { coverageDays } = rule;
+	const outlet = game.forecasts.find((entry) => entry.outletId === rule.outletId);
+	const product = outlet?.products.find((entry) => entry.productId === rule.productId);
+	if (!outlet || !product || coverageDays === undefined)
+		throw new RangeError('Missing adaptive forecast');
+	const { forecastScaled } = product;
+	const { quantity, targetStock } = forecastOrder(forecastScaled, coverageDays, stockBefore);
+	return { quantity, adaptive: { forecastScaled, coverageDays, targetStock, epoch: outlet.epoch } };
 }
 
 function skipReason(
 	rule: AutomationRule,
 	stockBefore: number,
+	quantity: number,
 	unitCents: number,
 	totalCents: number
 ): AutomationReason | null {
 	if (stockBefore >= rule.threshold) return 'threshold';
+	if (!quantity) return 'target';
 	if (rule.maxUnitCents !== null && unitCents > rule.maxUnitCents) return 'price';
 	if (rule.maxBudgetCents !== null && totalCents > rule.maxBudgetCents) return 'budget';
 	return null;
@@ -165,11 +203,12 @@ export function replenish(initial: Game, quotes?: readonly number[]) {
 			: catalog.find((product) => product.id === productId)?.costCents;
 		if (!outlet || !item || !isNatural(unitCents) || !unitCents)
 			throw new RangeError('Invalid rule input');
-		const quantity = orderQuantity(rule);
+		const stockBefore = item.quantity;
+		const order = orderQuantity(game, rule, stockBefore);
+		const { quantity } = order;
 		const line = { productId, quantity, unitCents };
 		const totalCents = safe(lineCost(line));
-		const stockBefore = item.quantity;
-		let reason = skipReason(rule, stockBefore, unitCents, totalCents);
+		let reason = skipReason(rule, stockBefore, quantity, unitCents, totalCents);
 		if (!reason) {
 			const result = purchase(game, outlet, [line], quotes !== undefined);
 			if ('error' in result) {
@@ -182,7 +221,7 @@ export function replenish(initial: Game, quotes?: readonly number[]) {
 				reason = 'purchased';
 			}
 		}
-		checks.push({ ...rule, quantity, stockBefore, unitCents, totalCents, reason });
+		checks.push({ ...rule, ...order, stockBefore, unitCents, totalCents, reason });
 	}
 	return { game, checks };
 }
@@ -242,8 +281,8 @@ export function validSummary(
 			row[1] <= previous ||
 			!products.some((product) => product.id === row[1]) ||
 			!isNatural(row[2]) ||
-			!row[2] ||
-			row[2] > capacity ||
+			(row[3] === 'purchased' && (!row[2] || row[2] > capacity)) ||
+			(row[3] === 'target' ? row[2] !== 0 : row[3] !== 'threshold' && !row[2]) ||
 			!automationReasons.some((reason) => reason === row[3])
 		)
 			return false;

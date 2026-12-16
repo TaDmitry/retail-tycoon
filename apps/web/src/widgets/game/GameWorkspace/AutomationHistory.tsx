@@ -1,4 +1,5 @@
 import {
+	type AutomationEntry,
 	type AutomationFilter,
 	catalog,
 	defaultAutomationFilter,
@@ -13,9 +14,71 @@ import type en from '@/shared/messages/en';
 import { Button } from '@/shared/ui';
 
 import { Figures } from './FinanceHistory';
+import { forecastFormatter } from './forecastFormat';
 import styles from './GameWorkspace.module.scss';
 import { moneyFormatter } from './money';
 import { useJournalPage } from './useJournalPage';
+
+export function AutomationDetails({
+	entry,
+	copy,
+	locale,
+	viewPurchase,
+}: {
+	entry: AutomationEntry;
+	copy: typeof en.home.game;
+	locale: string;
+	viewPurchase: (filter: FinanceFilter) => void;
+}) {
+	const text = copy.restock;
+	const adapt = copy.adapt;
+	const money = moneyFormatter(locale);
+	const fmt = forecastFormatter(locale);
+	const { adaptive, day, outletId, operationId } = entry;
+	return (
+		<>
+			<Figures
+				items={[
+					...(adaptive
+						? ([
+								[adapt.forecastUsed, fmt(adaptive.forecastScaled)],
+								[adapt.coverage, adaptive.coverageDays],
+								[adapt.target, adaptive.targetStock],
+								[adapt.epoch, adaptive.epoch],
+							] satisfies [string, string | number][])
+						: []),
+					[text.before, entry.stockBefore],
+					[text.threshold, entry.threshold],
+					[adaptive ? adapt.recommend : text.quantity, entry.quantity],
+					[copy.finance.unitPrice, money(entry.unitCents)],
+					[copy.total, money(entry.totalCents)],
+					[text.maxUnit, entry.maxUnitCents === null ? text.noLimit : money(entry.maxUnitCents)],
+					[
+						text.maxBudget,
+						entry.maxBudgetCents === null ? text.noLimit : money(entry.maxBudgetCents),
+					],
+					[copy.finance.ruleId, entry.ruleId],
+					[copy.finance.commandId, entry.commandId],
+				]}
+			/>
+			{operationId && (
+				<Button
+					text={text.viewPurchase}
+					onClick={() => {
+						viewPurchase({
+							...defaultFilter,
+							type: 'buy',
+							query: operationId,
+							scope: outletId,
+							from: day,
+							to: day,
+						});
+					}}
+				/>
+			)}
+		</>
+	);
+}
 
 export function AutomationHistory({
 	game,
@@ -42,7 +105,6 @@ export function AutomationHistory({
 		text
 	);
 	const lang = locale === 'ru' ? 'ru' : 'en';
-	const money = moneyFormatter(locale);
 	return (
 		<>
 			<div className={styles.filters}>
@@ -91,7 +153,7 @@ export function AutomationHistory({
 			{view && (
 				<ul className={styles.financeHistory}>
 					{view.entries.map((entry) => {
-						const { operationId, day, outletId } = entry;
+						const { day, outletId } = entry;
 						const product = catalog.find((item) => item.id === entry.productId);
 						return (
 							<li key={entry.id}>
@@ -100,40 +162,12 @@ export function AutomationHistory({
 										{copy.day} {day} · {copy.outlet} {outletId} · {product?.name[lang]} ·{' '}
 										{text.reasons[entry.reason]}
 									</summary>
-									<Figures
-										items={[
-											[text.before, entry.stockBefore],
-											[text.threshold, entry.threshold],
-											[text.quantity, entry.quantity],
-											[copy.finance.unitPrice, money(entry.unitCents)],
-											[copy.total, money(entry.totalCents)],
-											[
-												text.maxUnit,
-												entry.maxUnitCents === null ? text.noLimit : money(entry.maxUnitCents),
-											],
-											[
-												text.maxBudget,
-												entry.maxBudgetCents === null ? text.noLimit : money(entry.maxBudgetCents),
-											],
-											[copy.finance.ruleId, entry.ruleId],
-											[copy.finance.commandId, entry.commandId],
-										]}
+									<AutomationDetails
+										entry={entry}
+										copy={copy}
+										locale={locale}
+										viewPurchase={viewPurchase}
 									/>
-									{operationId && (
-										<Button
-											text={text.viewPurchase}
-											onClick={() => {
-												viewPurchase({
-													...defaultFilter,
-													type: 'buy',
-													query: operationId,
-													scope: outletId,
-													from: day,
-													to: day,
-												});
-											}}
-										/>
-									)}
 								</details>
 							</li>
 						);

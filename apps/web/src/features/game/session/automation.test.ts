@@ -10,6 +10,7 @@ import {
 	developmentQuote,
 	encodeGuest,
 	type Entry,
+	entryCore,
 	execute,
 	type Game,
 	inspectGuest,
@@ -207,8 +208,8 @@ it('uses a stable product order and the remaining shared cash, and continues pas
 it('sells receipts immediately and restores a V5 journal without restating prices, reports or effect IDs', () => {
 	const old = run();
 	const original = old.advance();
-	const { rules, ...legacy } = snapshot(old.game);
-	const v5 = decodeGuest({ ...legacy, format: 5, operations: old.entries });
+	const { rules, adaptFromRevision, forecastBasis, forecasts, ...legacy } = snapshot(old.game);
+	const v5 = decodeGuest({ ...legacy, format: 5, operations: old.entries.map(entryCore) });
 	if (!v5) throw Error('Invalid V5');
 	expect(v5.game.rules).toEqual([]);
 	const state = run(v5.game);
@@ -232,7 +233,9 @@ it('sells receipts immediately and restores a V5 journal without restating price
 	if (!guest) throw Error('Invalid V6');
 	expect(guest.game).toEqual(state.game);
 	expect(decodeGame(guest.game)).toEqual(state.game);
-	expect(guest.commands[0]).toEqual(original);
+	const { adaptationStart, adaptation, ...legacyResult } =
+		original.result as import('@retail-tycoon/game-core').DayEffect & { adaptationStart?: unknown };
+	expect(guest.commands[0]).toEqual({ ...original, result: legacyResult });
 	const { audit, commands } = reconcile(state.game, state.history);
 	expect(audit.status).toBe('balanced');
 	expect(commands).toEqual(guest.commands);
@@ -362,7 +365,8 @@ it('blocks inconsistent rule snapshots, quotes, check outcomes and histories ins
 		expect(reconcile(game, changed).audit.status).toBe('mismatch');
 	}
 	const changed = structuredClone(entries);
-	const day = changed[1];
+	const packed = changed[1];
+	const day = packed && entryCore(packed);
 	if (day?.[1] !== 'automated' || !day[5][0]) throw Error('Missing guest check');
 	day[4][0] = 101;
 	expect(inspectGuest({ ...snapshot(game), operations: changed })?.audit.status).toBe('mismatch');

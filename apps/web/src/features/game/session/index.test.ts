@@ -105,8 +105,18 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 	const id = crypto.randomUUID(),
 		seed = crypto.randomUUID();
 	const current = createGame(id, seed);
-	const { reports, opening, rentFromRevision, outlets, expansionCents, rules, ...legacyBase } =
-		current;
+	const {
+		reports,
+		opening,
+		rentFromRevision,
+		outlets,
+		expansionCents,
+		rules,
+		adaptFromRevision,
+		forecastBasis,
+		forecasts,
+		...legacyBase
+	} = current;
 	const legacy = {
 		...legacyBase,
 		operations: [],

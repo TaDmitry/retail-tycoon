@@ -1,5 +1,9 @@
 import {
 	type AutomationRule,
+	coverageDefault,
+	coverageMax,
+	forecastOrder,
+	type ForecastProduct,
 	lineCost,
 	type Product,
 	type TradingOutlet,
@@ -9,6 +13,7 @@ import { useState } from 'react';
 import type en from '@/shared/messages/en';
 import { Button, Field, Input, Modal } from '@/shared/ui';
 
+import { forecastFormatter } from './forecastFormat';
 import styles from './GameWorkspace.module.scss';
 import { moneyFormatter } from './money';
 import type { Controls } from './Trade';
@@ -34,6 +39,7 @@ function units(value: string, capacity: number) {
 
 export function RuleEditor({
 	rule,
+	forecasts,
 	products,
 	outlet,
 	copy,
@@ -42,6 +48,7 @@ export function RuleEditor({
 	close,
 }: {
 	rule: AutomationRule | null;
+	forecasts: ForecastProduct[] | undefined;
 	products: readonly Product[];
 	outlet: TradingOutlet;
 	copy: typeof en.home.game;
@@ -50,12 +57,15 @@ export function RuleEditor({
 	close: () => void;
 }) {
 	const text = copy.restock;
+	const adapt = copy.adapt;
 	const lang = locale === 'ru' ? 'ru' : 'en';
 	const money = moneyFormatter(locale);
 	const [productId, setProductId] = useState(rule?.productId ?? products[0]?.id);
+	const [mode, setMode] = useState(rule?.mode ?? 'fixed');
 	const [values, setValues] = useState({
 		threshold: rule ? String(rule.threshold) : '',
 		quantity: rule ? String(rule.quantity) : '',
+		coverage: String(rule?.coverageDays ?? coverageDefault),
 		maxUnit: initialLimit(rule?.maxUnitCents, lang),
 		maxBudget: initialLimit(rule?.maxBudgetCents, lang),
 	});
@@ -64,19 +74,32 @@ export function RuleEditor({
 	if (!product || !stock) return null;
 
 	const threshold = units(values.threshold, outlet.capacity);
-	const quantity = units(values.quantity, outlet.capacity);
+	const fixed = units(values.quantity, outlet.capacity);
+	const coverage = units(values.coverage, coverageMax);
+	const isAdaptive = mode === 'adaptive';
+	const forecast = forecasts?.find((item) => item.productId === product.id);
+	const recommended =
+		isAdaptive && coverage && forecast
+			? forecastOrder(forecast.forecastScaled, coverage, stock.quantity)
+			: null;
+	const quantity = isAdaptive ? recommended?.quantity : fixed || undefined;
 	const maxUnitCents = limit(values.maxUnit);
 	const maxBudgetCents = limit(values.maxBudget);
 	const valid =
-		threshold > 0 && quantity > 0 && maxUnitCents !== undefined && maxBudgetCents !== undefined;
+		threshold > 0 &&
+		(isAdaptive ? recommended !== null : fixed > 0) &&
+		maxUnitCents !== undefined &&
+		maxBudgetCents !== undefined;
 	const cancel = () => {
 		controls.clear();
 		close();
 	};
 	const range = '1–' + String(outlet.capacity);
-	const cost = quantity
-		? lineCost({ productId: product.id, quantity, unitCents: product.costCents })
-		: null;
+	const days = '1–' + String(coverageMax);
+	const cost =
+		quantity !== undefined
+			? lineCost({ productId: product.id, quantity, unitCents: product.costCents })
+			: null;
 	return (
 		<Modal
 			aria-labelledby='rule-title'
@@ -97,7 +120,9 @@ export function RuleEditor({
 							kind: 'rule',
 							productId: product.id,
 							threshold,
-							quantity,
+							quantity: fixed || (rule?.quantity ?? 1),
+							mode,
+							coverageDays: coverage || (rule?.coverageDays ?? coverageDefault),
 							maxUnitCents,
 							maxBudgetCents,
 							enabled: rule?.enabled ?? true,
@@ -132,17 +157,42 @@ export function RuleEditor({
 						{copy[outlet.type]} {outlet.id} · {text.stock}: {stock.quantity}
 					</span>
 				</div>
+				<div className={styles.filters}>
+					<label>
+						{adapt.mode}
+						<select
+							value={mode}
+							disabled={controls.pending}
+							onChange={(event) => {
+								controls.clear();
+								setMode(event.currentTarget.value === 'adaptive' ? 'adaptive' : 'fixed');
+							}}
+						>
+							<option value='fixed'>{adapt.fixed}</option>
+							<option value='adaptive'>{adapt.adaptive}</option>
+						</select>
+					</label>
+				</div>
 				<div className={styles.ruleFields}>
-					{(['threshold', 'quantity', 'maxUnit', 'maxBudget'] as const).map((name) => {
-						const required = name === 'quantity' || name === 'threshold';
+					{(
+						['threshold', isAdaptive ? 'coverage' : 'quantity', 'maxUnit', 'maxBudget'] as const
+					).map((name) => {
+						const required = name === 'quantity' || name === 'threshold' || name === 'coverage';
 						const id = 'rule-' + name;
 						const invalid = required
-							? values[name] && !units(values[name], outlet.capacity)
+							? values[name] &&
+								!units(values[name], name === 'coverage' ? coverageMax : outlet.capacity)
 							: limit(values[name]) === undefined;
+						const error =
+							name === 'coverage'
+								? adapt.coverageError + ' ' + days
+								: required
+									? text.whole + ' ' + range
+									: text.positive;
 						return (
 							<Field
 								key={name}
-								label={text[name]}
+								label={name === 'coverage' ? adapt.coverage : text[name]}
 								htmlFor={id}
 								required={required}
 							>
@@ -151,11 +201,9 @@ export function RuleEditor({
 									required={required}
 									disabled={controls.pending}
 									inputMode={required ? 'numeric' : 'decimal'}
-									placeholder={required ? range : text.noLimit}
+									placeholder={name === 'coverage' ? days : required ? range : text.noLimit}
 									value={values[name]}
-									error={
-										invalid ? (required ? text.whole + ' ' + range : text.positive) : undefined
-									}
+									error={invalid ? error : undefined}
 									onChange={(event) => {
 										controls.clear();
 										setValues({ ...values, [name]: event.currentTarget.value });
@@ -165,6 +213,20 @@ export function RuleEditor({
 						);
 					})}
 				</div>
+				{isAdaptive && forecast && (
+					<>
+						<dl className={styles.forecastCalculation}>
+							<dt>{adapt.forecast}</dt>
+							<dd>{forecastFormatter(locale)(forecast.forecastScaled)}</dd>
+							<dt>{adapt.target}</dt>
+							<dd>{recommended?.targetStock ?? '–'}</dd>
+							<dt>{adapt.recommend}</dt>
+							<dd>{recommended?.quantity ?? '–'}</dd>
+						</dl>
+						<small>{adapt.orderExplanation}</small>
+						{threshold > 0 && stock.quantity >= threshold && <small>{adapt.threshold}</small>}
+					</>
+				)}
 				<strong aria-live='polite'>
 					{text.estimate}:{' '}
 					{cost === null ? (

@@ -1,6 +1,12 @@
 import type { AutomationReason, AutomationRule } from './automation.ts';
 import { type Command, type Effect, execute, isCommand } from './commands.ts';
 import { type RentPayment, rentTerms } from './finance.ts';
+import {
+	activateForecasts,
+	type ForecastDay,
+	type ForecastEpoch,
+	type ForecastStart,
+} from './forecast.ts';
 import type { DayEffect, Observation } from './simulation.ts';
 import { FORMAT, type Game, hydrate, matches, openingGame, record, snapshot } from './state.ts';
 
@@ -23,8 +29,15 @@ type CompactCheck = [
 	stockBefore: number,
 	totalCents: number,
 	reason: AutomationReason,
+	adaptive?: readonly [
+		forecastScaled: number,
+		coverageDays: number,
+		targetStock: number,
+		epoch: number,
+	],
 ];
-export type Entry =
+type CoreEntry =
+	| [id: string, kind: 'reset-adaptation', outletId: number]
 	| [id: string, kind: 'rule', rule: AutomationRule]
 	| [
 			id: string,
@@ -62,7 +75,38 @@ export type Entry =
 			scope: null,
 	  ];
 
+interface ForecastEvidence {
+	start?: ForecastStart;
+	day?: ForecastDay[];
+	epoch?: ForecastEpoch;
+}
+export type Entry =
+	CoreEntry | [id: string, kind: 'forecast', entry: CoreEntry, evidence: ForecastEvidence];
+
 export function pack(cmd: Command, effect: Effect): Entry {
+	const core = packCore(cmd, effect);
+	const start = effect.adaptationStart;
+	const day = effect.kind === 'advance' ? effect.adaptation : undefined;
+	const epoch = 'forecastEpoch' in effect ? effect.forecastEpoch : undefined;
+	return start || day || epoch
+		? [
+				cmd.commandId,
+				'forecast',
+				core,
+				{
+					...(start ? { start } : {}),
+					...(day ? { day } : {}),
+					...(epoch ? { epoch } : {}),
+				},
+			]
+		: core;
+}
+
+export function entryCore(entry: Entry) {
+	return entry[1] === 'forecast' ? entry[2] : entry;
+}
+
+function packCore(cmd: Command, effect: Effect): CoreEntry {
 	if (cmd.kind === 'advance' && effect.kind === 'advance') {
 		if (effect.outlets || effect.automation) {
 			const outlets = (effect.outlets ?? [{ report: effect.report, lines: effect.lines }]).map(
@@ -80,16 +124,23 @@ export function pack(cmd: Command, effect: Effect): Entry {
 					cmd.outletId,
 					outlets,
 					effect.quotes,
-					effect.automation.map((check) => [
-						check.ruleId,
-						check.threshold,
-						check.quantity,
-						check.maxUnitCents,
-						check.maxBudgetCents,
-						check.stockBefore,
-						check.totalCents,
-						check.reason,
-					]),
+					effect.automation.map((check): CompactCheck => {
+						const packed: CompactCheck = [
+							check.ruleId,
+							check.threshold,
+							check.quantity,
+							check.maxUnitCents,
+							check.maxBudgetCents,
+							check.stockBefore,
+							check.totalCents,
+							check.reason,
+						];
+						if (check.adaptive) {
+							const { forecastScaled, coverageDays, targetStock, epoch } = check.adaptive;
+							packed.push([forecastScaled, coverageDays, targetStock, epoch]);
+						}
+						return packed;
+					}),
 				];
 			return [cmd.commandId, 'day', outlets];
 		}
@@ -103,7 +154,7 @@ export function pack(cmd: Command, effect: Effect): Entry {
 				effect.report.rent ?? null,
 				null,
 			];
-		const entry: Entry = [
+		const entry: CoreEntry = [
 			cmd.commandId,
 			'advance',
 			effect.report.visitors,
@@ -113,6 +164,8 @@ export function pack(cmd: Command, effect: Effect): Entry {
 		if (effect.report.rent) entry.push(effect.report.rent);
 		return entry;
 	}
+	if (cmd.kind === 'reset-adaptation' && effect.kind === cmd.kind && cmd.outletId !== null)
+		return [cmd.commandId, cmd.kind, cmd.outletId];
 	if (cmd.kind === 'rule' && effect.kind === 'rule') return [cmd.commandId, 'rule', effect.rule];
 	if (cmd.kind === 'buy' && effect.kind === 'buy') {
 		const entry: Extract<Entry, [string, 'buy', ...unknown[]]> = [
@@ -145,7 +198,7 @@ export function pack(cmd: Command, effect: Effect): Entry {
 	throw new Error('Invalid operation');
 }
 
-function unpack(game: Game, entry: Entry): Command {
+function unpack(game: Game, entry: CoreEntry): Command {
 	const common = {
 		gameId: game.id,
 		revision: game.revision,
@@ -157,6 +210,8 @@ function unpack(game: Game, entry: Entry): Command {
 			const { ruleId, ...rule } = entry[2];
 			return { ...common, kind: 'rule', ...rule };
 		}
+		case 'reset-adaptation':
+			return { ...common, kind: entry[1], outletId: entry[2] };
 		case 'automated':
 			return { ...common, kind: 'advance', day: game.day, outletId: entry[2] };
 		case 'day':
@@ -267,6 +322,10 @@ function compareGame(compare: Compare, rebuilt: Game, saved: Game) {
 	compare('stage', rebuilt.stage, saved.stage);
 	compare('expansionCents', rebuilt.expansionCents, saved.expansionCents);
 	correction(compare, rebuilt.rules, saved.rules, 'rules');
+	compare('adaptFromRevision', rebuilt.adaptFromRevision, saved.adaptFromRevision);
+	// Compare forecasts at the same revision; an invalid command already explains a shorter prefix.
+	if (rebuilt.revision === saved.revision)
+		correction(compare, rebuilt.forecasts, saved.forecasts, 'forecasts');
 	for (const { id } of rebuilt.outlets
 		.concat(saved.outlets)
 		.filter(
@@ -363,7 +422,7 @@ function observations(game: Game, result: unknown) {
 	);
 }
 
-function compactObservations(game: Game, entry: Entry) {
+function compactObservations(game: Game, entry: CoreEntry) {
 	if (entry[1] === 'day' || entry[1] === 'automated')
 		return new Map(
 			(entry[1] === 'day' ? entry[2] : entry[3]).map(
@@ -375,7 +434,7 @@ function compactObservations(game: Game, entry: Entry) {
 	return observation(game, game.outlets[0].id, { visitors: entry[2], buyers: entry[3] }, entry[4]);
 }
 
-function priceObservations(day: unknown, entry: Entry, compact: boolean): number[] {
+function priceObservations(day: unknown, entry: CoreEntry, compact: boolean): number[] {
 	if (compact) return entry[1] === 'automated' ? entry[4] : [];
 	if (!record(day) || !Object.hasOwn(day, 'quotes')) return [];
 	if (!Array.isArray(day.quotes)) throw new RangeError('Invalid quotes');
@@ -397,7 +456,7 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 			if (rebuilt.revision === saved.rentFromRevision) {
 				compare('rentOpeningDay', rentTerms(rebuilt.day).firstDay, saved.outlets[0].rent.firstDay);
 			}
-			const entry = raw as Entry;
+			const entry = entryCore(raw as Entry);
 			const row = raw as JournalCommand;
 			const intent = compact ? unpack(rebuilt, entry) : row.intent;
 			if (!isCommand(intent)) throw new RangeError('Invalid command');
@@ -446,7 +505,7 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 				intent,
 				result: result.effect,
 			});
-			rebuilt = result.game;
+			rebuilt = activateForecasts(result.game);
 		} catch {
 			compare('operation.' + seq, 'valid', 'invalid');
 			break;
@@ -480,7 +539,11 @@ export function inspectGuest(value: unknown, repeatId?: string) {
 		return game ? { game, ...replay(game, [], true) } : null;
 	}
 	if (
-		(value.format !== FORMAT && value.format !== 5 && value.format !== 4 && value.format !== 3) ||
+		(value.format !== FORMAT &&
+			value.format !== 6 &&
+			value.format !== 5 &&
+			value.format !== 4 &&
+			value.format !== 3) ||
 		!Array.isArray(operations)
 	)
 		return null;

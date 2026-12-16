@@ -1,4 +1,6 @@
 import {
+	type AdaptationFilter,
+	type AdaptationView,
 	type AutomationFilter,
 	type AutomationView,
 	type Command,
@@ -14,6 +16,7 @@ import {
 	inspectGuest,
 	isCommand,
 	isGame,
+	localAdaptation,
 	localAutomation,
 	localFinance,
 	matches,
@@ -44,6 +47,7 @@ export function readGuest(): GuestSlot {
 			game !== null &&
 			'format' in game &&
 			game.format !== FORMAT &&
+			game.format !== 6 &&
 			game.format !== 5 &&
 			game.format !== 4 &&
 			game.format !== 3 &&
@@ -162,10 +166,10 @@ export async function playAccount(cmd: Command): Promise<ChangeResult> {
 }
 
 async function readView<View extends { version: string }>(
-	path: 'finance' | 'automation',
+	path: 'finance' | 'automation' | 'adaptation',
 	mode: 'guest' | 'account',
 	game: Game,
-	filter: FinanceFilter | AutomationFilter,
+	filter: FinanceFilter | AutomationFilter | AdaptationFilter,
 	signal: AbortSignal,
 	project: (saved: NonNullable<ReturnType<typeof inspectGuest>>) => View
 ): Promise<View> {
@@ -209,5 +213,16 @@ export function readAutomation(
 ): Promise<AutomationView> {
 	return readView('automation', mode, game, filter, signal, (saved) =>
 		localAutomation(saved.game, saved.commands, saved.audit, filter)
+	);
+}
+
+export function readAdaptation(
+	mode: 'guest' | 'account',
+	game: Game,
+	filter: AdaptationFilter,
+	signal: AbortSignal
+): Promise<AdaptationView> {
+	return readView('adaptation', mode, game, filter, signal, (saved) =>
+		localAdaptation(saved.game, saved.commands, saved.audit, filter)
 	);
 }

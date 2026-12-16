@@ -513,6 +513,149 @@ for (const mode of ['guest', 'account'] as const) {
 	);
 }
 
+for (const mode of ['guest', 'account'] as const) {
+	test(
+		mode + ' explains adaptive orders from observed demand and resets without changing finance',
+		async ({ page, baseURL }) => {
+			const game = await fixture(page, mode, baseURL);
+			await page.goto(game.url);
+			const automation = button(page, 'Automation');
+			const forecastTab = button(page, 'Demand forecast');
+			const showForecast = async () => {
+				await automation.press('Enter');
+				await forecastTab.press('Enter');
+				await page.getByRole('combobox', { name: 'Product', exact: true }).selectOption('bread');
+			};
+			const figure = (label: string) => {
+				return page.getByText(label, { exact: true }).locator('..').locator('dd');
+			};
+			await showForecast();
+			await expect(figure('Initial forecast')).toHaveText('12');
+			await expect(figure('Current forecast')).toHaveText('12');
+			await expect(figure('Observations this epoch')).toHaveText('0');
+			await expect(figure('Order quantity')).toHaveText('36');
+
+			const initial = await game.refresh();
+			await button(page, 'Next day').press('Enter');
+			await expect(page.getByRole('heading', { name: 'Day report 1' })).toBeVisible();
+			const d1 = await game.refresh();
+			expect(d1.businessCents).toBe(initial.businessCents);
+			expect(d1.reports.at(-1)?.sold).toBe(0);
+			await showForecast();
+			await expect(figure('Current forecast')).toHaveText('12.4');
+			await expect(figure('Observations this epoch')).toHaveText('1');
+			await expect(figure('Order quantity')).toHaveText('38');
+			expect(d1.outlets[0]).toEqual(initial.outlets[0]);
+			const observation = page
+				.locator('summary')
+				.filter({ hasText: 'Day 1 · Forecast updated · 12 → 12.4' });
+			await observation.press('Enter');
+			await expect(
+				observation.locator('..').getByText('Unmet demand', { exact: true }).locator('..')
+			).toContainText('14');
+			await fits(page);
+
+			await button(page, 'Restocking rules').press('Enter');
+			await button(page, 'Create rule').press('Enter');
+			const modal = page.getByRole('dialog');
+			const form = (name: string) => modal.getByRole('textbox', { name, exact: true });
+			const purchaseMode = modal.getByRole('combobox', { name: 'Purchase mode' });
+			const preview = (name: string) =>
+				modal.getByText(name, { exact: true }).locator('xpath=following-sibling::dd[1]');
+			await form('Stock threshold').fill('100');
+			await form('Order quantity').fill('7');
+			await purchaseMode.selectOption('adaptive');
+			const coverage = form('Coverage days');
+			await expect(coverage).toHaveValue('3');
+			await coverage.fill('8');
+			await expect(button(page, 'Save rule')).toBeDisabled();
+			await coverage.fill('3');
+			await expect(preview('Target stock')).toHaveText('38');
+			await expect(preview('Recommended order')).toHaveText('38');
+			await fits(page);
+			await button(page, 'Save rule').press('Enter');
+			await expect(button(page, 'Edit rule · Bread')).toBeVisible();
+
+			await button(page, 'Next day').press('Enter');
+			await expect(page.getByRole('heading', { name: 'Day report 2' })).toBeVisible();
+			await expect(page.getByText(/Bread × 38 · Purchased/u)).toBeVisible();
+			const d2 = await game.refresh();
+			expect(d2.rules[0]).toMatchObject({ mode: 'adaptive', coverageDays: 3, quantity: 7 });
+			expect(d2.reports.at(-1)?.automation?.totalCents).toBe(3800);
+			expect(d2.outlets[0].stock[0]?.quantity).toBe(27);
+			expect(d2.businessCents).toBe(d1.businessCents - 3800 + 11 * 125);
+
+			await automation.press('Enter');
+			await button(page, 'Edit rule · Bread').press('Enter');
+			await expect(preview('Recommended order')).toHaveText('10');
+			await form('Order budget, USD').fill('0.01');
+			await button(page, 'Save rule').press('Enter');
+			await expect(modal).toHaveCount(0);
+			await button(page, 'Next day').press('Enter');
+			await expect(page.getByRole('heading', { name: 'Day report 3' })).toBeVisible();
+			await expect(page.getByText(/Bread × 10 · Order exceeds the budget/u)).toBeVisible();
+
+			await automation.press('Enter');
+			await button(page, 'Execution history').press('Enter');
+			const receipt = page.locator('summary').filter({ hasText: /Day 2 · .*Bread · Purchased/u });
+			await expect(receipt).toBeVisible();
+			await receipt.press('Enter');
+			await button(page, 'View purchase').press('Enter');
+			const transaction = page
+				.locator('summary')
+				.filter({ hasText: 'Stock purchase · Automation · Bread' });
+			await expect(transaction).toBeFocused();
+			await expect(transaction).toContainText('-$38.00');
+			const operationId = await page.getByRole('searchbox').inputValue();
+			expect(operationId).toMatch(/:-40$/u);
+
+			await showForecast();
+			await expect(figure('Current forecast')).toHaveText('11.496');
+			const reset = button(page, 'Reset forecast');
+			await reset.press('Enter');
+			await expect(modal).toBeFocused();
+			await page.keyboard.press('Escape');
+			await expect(reset).toBeFocused();
+			const before = await game.refresh();
+			await reset.press('Enter');
+			await confirmWithKeyboard(page, modal, 'Confirm reset');
+			await expect(figure('Current forecast')).toHaveText('12');
+			await expect(figure('Observations this epoch')).toHaveText('0');
+			const after = await game.refresh();
+			expect(after).toMatchObject({
+				day: before.day,
+				revision: before.revision + 1,
+				businessCents: before.businessCents,
+				personalCents: before.personalCents,
+				outlets: before.outlets,
+				rules: before.rules,
+				reports: before.reports,
+			});
+			await page.reload();
+			expect(await game.refresh()).toEqual(after);
+			await showForecast();
+			await expect(figure('Current forecast')).toHaveText('12');
+			await expect(observation).toBeVisible();
+			await automation.press('Enter');
+			await button(page, 'Execution history').press('Enter');
+			await receipt.press('Enter');
+			await button(page, 'View purchase').press('Enter');
+			await expect(transaction).toContainText('-$38.00');
+			await expect(page.getByRole('searchbox')).toHaveValue(operationId);
+			await fits(page);
+
+			await page.goto('/ru?game=' + mode);
+			await button(page, 'Автоматизация').press('Enter');
+			await button(page, 'Прогноз спроса').press('Enter');
+			await expect(figure('Текущий прогноз')).toHaveText('12');
+			await expect(
+				page.locator('summary').filter({ hasText: 'День 1 · Прогноз обновлён · 12 → 12,4' })
+			).toBeVisible();
+			await fits(page);
+		}
+	);
+}
+
 async function updateAccountFixture(game: Game, state: object) {
 	const { DATABASE_URL } = parseEnv(
 		readFileSync(new URL('../../../infra/.env.local', import.meta.url), 'utf8')
@@ -582,6 +725,9 @@ for (const mode of ['guest', 'account'] as const) {
 				outlets: [{ rent, openedDay, ...outlet }],
 				expansionCents,
 				rules,
+				forecastBasis,
+				adaptFromRevision,
+				forecasts,
 				opening: previous,
 				reports,
 				...legacy

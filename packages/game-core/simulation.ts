@@ -8,6 +8,7 @@ import {
 } from './automation.ts';
 import { kioskCatalog } from './catalog.ts';
 import { profit, type RentPayment, safe } from './finance.ts';
+import { type ForecastDay, recordDemand } from './forecast.ts';
 import { isNatural, issueStock, KIOSK_CAPACITY, outletRules } from './inventory.ts';
 import type { Game, TradingOutlet } from './state.ts';
 import { matches, record } from './validation.ts';
@@ -42,6 +43,7 @@ export interface Observation {
 	demand: number[];
 }
 export interface DayEffect {
+	adaptation?: ForecastDay[];
 	quotes?: number[];
 	automation?: AutomationCheck[];
 	kind: 'advance';
@@ -214,6 +216,14 @@ export function settle(
 				lines: sale.lines,
 			});
 	}
+	const progress =
+		game.revision >= game.adaptFromRevision
+			? sales.map(({ outlet, lines }) => {
+					const forecast = game.forecasts.find((row) => row.outletId === outlet.id);
+					if (!forecast) throw new RangeError('Missing forecast epoch');
+					return recordDemand(forecast, game.day, lines);
+				})
+			: null;
 	const first = sales[0];
 	if (!first) throw new RangeError('Missing outlet');
 	const report = modern
@@ -224,6 +234,7 @@ export function settle(
 		: first.report;
 	const effect: DayEffect = {
 		kind: 'advance',
+		...(progress ? { adaptation: progress.map(({ effect }) => effect) } : {}),
 		...(checks.length
 			? { quotes: checks.map((check) => check.unitCents), automation: checks }
 			: {}),
@@ -235,6 +246,7 @@ export function settle(
 	const result: Game = {
 		...game,
 		outlets: gameOutlets,
+		forecasts: progress ? progress.map(({ outlet }) => outlet) : game.forecasts,
 		businessCents: cash,
 		day: bankrupt ? game.day : Math.min(game.day + 1, game.start.campaignDays),
 		status: bankrupt ? 'bankrupt' : game.day === game.start.campaignDays ? 'complete' : 'active',
