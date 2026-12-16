@@ -1,5 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import {
+	type AdaptationFilter,
+	type AdaptationView,
 	type AutomationFilter,
 	type AutomationView,
 	type Command,
@@ -7,6 +9,7 @@ import {
 	hydrate,
 	isGame,
 	type JournalCommand,
+	localAdaptation,
 	localAutomation,
 	matches,
 	reconcile,
@@ -46,25 +49,45 @@ export async function readHistory(trx: Database, owner: string, expected: string
 	return { game, commands, audit };
 }
 
-export async function readAutomation(
+async function readHistoryView<View>(
 	db: Database,
 	owner: string,
 	expected: string,
-	filter: AutomationFilter
-): Promise<AutomationView> {
+	name: 'automation' | 'adaptation',
+	project: (history: Awaited<ReturnType<typeof readHistory>>) => View
+): Promise<View> {
 	try {
 		return await db
 			.transaction()
 			.setIsolationLevel('repeatable read')
 			.setAccessMode('read only')
-			.execute(async (trx) => {
-				const { game, commands, audit } = await readHistory(trx, owner, expected);
-				return localAutomation(game, commands, audit, filter);
-			});
+			.execute(async (trx) => project(await readHistory(trx, owner, expected)));
 	} catch (cause) {
 		if (cause instanceof HttpException) throw cause;
-		throw new DatabaseUnavailableError('Cannot read automation', { cause });
+		throw new DatabaseUnavailableError('Cannot read ' + name, { cause });
 	}
+}
+
+export function readAutomation(
+	db: Database,
+	owner: string,
+	expected: string,
+	filter: AutomationFilter
+): Promise<AutomationView> {
+	return readHistoryView(db, owner, expected, 'automation', ({ game, commands, audit }) =>
+		localAutomation(game, commands, audit, filter)
+	);
+}
+
+export function readAdaptation(
+	db: Database,
+	owner: string,
+	expected: string,
+	filter: AdaptationFilter
+): Promise<AdaptationView> {
+	return readHistoryView(db, owner, expected, 'adaptation', ({ game, commands, audit }) =>
+		localAdaptation(game, commands, audit, filter)
+	);
 }
 
 export async function applyCommand(db: Database, owner: string, cmd: Command) {

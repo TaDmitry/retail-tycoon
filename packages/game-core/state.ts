@@ -1,12 +1,20 @@
 import { type AutomationRule, validRules } from './automation.ts';
 import { type RentTerms, rentTerms } from './finance.ts';
+import {
+	activateForecasts,
+	currentForecastBasis,
+	type ForecastBasis,
+	type ForecastOutlet,
+	validForecastBasis,
+	validForecasts,
+} from './forecast.ts';
 import { createOutlet, isNatural, isValuation, type Outlet, outletRules } from './inventory.ts';
 import { decodeLegacyGame } from './legacy-state.ts';
 import { type Report, validReports } from './simulation.ts';
 import { matches, record, uuid } from './validation.ts';
 
 export { matches, record, uuid } from './validation.ts';
-export const FORMAT = 6;
+export const FORMAT = 7;
 const start = { campaignDays: 365, capitalCents: 1_000_000, personalCents: 0, day: 1 } as const;
 
 interface Opening {
@@ -29,6 +37,9 @@ export interface Game {
 	status: 'active' | 'complete' | 'bankrupt';
 	reports: Report[];
 	rules: AutomationRule[];
+	adaptFromRevision: number;
+	forecastBasis: ForecastBasis;
+	forecasts: ForecastOutlet[];
 	stage: 'kiosk' | 'store' | 'chain';
 	businessCents: number;
 	personalCents: number;
@@ -39,7 +50,7 @@ export interface Game {
 }
 
 export function createGame(id: string, seed: string): Game {
-	return {
+	return activateForecasts({
 		id,
 		seed,
 		format: FORMAT,
@@ -49,6 +60,9 @@ export function createGame(id: string, seed: string): Game {
 		status: 'active',
 		reports: [],
 		rules: [],
+		adaptFromRevision: 1,
+		forecasts: [],
+		forecastBasis: currentForecastBasis(),
 		stage: 'kiosk',
 		businessCents: start.capitalCents,
 		personalCents: start.personalCents,
@@ -56,22 +70,25 @@ export function createGame(id: string, seed: string): Game {
 		expansionCents: 0,
 		rentFromRevision: 1,
 		opening: null,
-	};
+	});
 }
 
 export function openingGame(game: Game): Game {
 	const base = createGame(game.id, game.seed);
 	const firstDay = game.outlets[0].rent.firstDay;
 	const outlet = game.opening?.outlet ?? base.outlets[0];
-	return {
+	return activateForecasts({
 		...base,
+		forecasts: [],
+		adaptFromRevision: game.adaptFromRevision,
+		forecastBasis: game.forecastBasis,
 		revision: game.opening?.revision ?? base.revision,
 		businessCents: game.opening?.businessCents ?? base.businessCents,
 		personalCents: game.opening?.personalCents ?? base.personalCents,
 		opening: game.opening,
 		rentFromRevision: game.rentFromRevision,
 		outlets: [{ ...outlet, openedDay: 1, rent: rentTerms(firstDay) }],
-	};
+	});
 }
 
 function validOutlet(value: unknown, id: number): value is TradingOutlet {
@@ -125,20 +142,23 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 	if (!record(value)) return null;
 	if (value.format === 5) {
 		if (Object.hasOwn(value, 'rules')) return null;
-		const upgraded = decodeGame({ ...value, format: FORMAT, rules: [] }, verify);
+		const upgraded = decodeGame({ ...value, format: 6, rules: [] }, verify);
 		return upgraded?.reports.some((report) => report.automation) ? null : upgraded;
 	}
-	if (value.format !== FORMAT) {
+	if (value.format !== FORMAT && value.format !== 6) {
 		const legacy = decodeLegacyGame(value, verify);
 		if (!legacy) return null;
 		const { outlet, ...state } = legacy;
-		return {
+		return activateForecasts({
 			...state,
 			rules: [],
 			format: FORMAT,
+			adaptFromRevision: state.revision,
+			forecasts: [],
+			forecastBasis: currentForecastBasis(),
 			outlets: [{ ...outlet, openedDay: 1 }],
 			expansionCents: 0,
-		};
+		});
 	}
 	if (
 		typeof value.id !== 'string' ||
@@ -169,7 +189,7 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 		value.stage !== (value.outlets.length === 2 ? 'chain' : value.outlets[0].type) ||
 		(value.stage === 'chain' && value.outlets[0].type !== 'store') ||
 		!validReports(value.reports) ||
-		Object.keys(value).length !== 16
+		Object.keys(value).length !== (value.format === 6 ? 16 : 19)
 	)
 		return null;
 	if (value.opening !== null) {
@@ -188,8 +208,38 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 		)
 			return null;
 	}
-	const game = value as unknown as Game;
-	if (!validRules(value.rules, game.outlets, verify)) return null;
+	const snapshot = value as unknown as Game;
+	if (!validRules(value.rules, snapshot.outlets, verify)) return null;
+	let game = snapshot;
+	if (value.format === 6) {
+		if (
+			snapshot.rules.some((rule) => rule.mode !== undefined) ||
+			snapshot.reports.some((report) => {
+				const oversized = (row: Report, cap: number) =>
+					row.automation?.items.some(
+						(item) => item[2] <= 0 || item[2] > cap || item[3] === 'target'
+					);
+				return report.outlets
+					? report.outlets.some((row) => oversized(row, outletRules.store.capacity))
+					: oversized(report, outletRules.kiosk.capacity);
+			})
+		)
+			return null;
+		game = activateForecasts({
+			...snapshot,
+			format: FORMAT,
+			adaptFromRevision: snapshot.revision,
+			forecastBasis: currentForecastBasis(),
+			forecasts: [],
+		});
+	} else if (
+		!isNatural(value.adaptFromRevision) ||
+		value.adaptFromRevision < snapshot.rentFromRevision ||
+		value.adaptFromRevision > snapshot.revision ||
+		!validForecastBasis(value.forecastBasis) ||
+		!validForecasts(value.forecasts, snapshot, verify)
+	)
+		return null;
 	return !verify || consistent(game) ? game : null;
 }
 
@@ -233,7 +283,13 @@ export function snapshot(game: Game) {
 }
 export function hydrate(state: unknown, reports: unknown, verify = true) {
 	if (!record(state) || !Array.isArray(reports) || Object.hasOwn(state, 'reports')) return null;
-	if (state.format === FORMAT || state.format === 5 || state.format === 4 || state.format === 3)
+	if (
+		state.format === FORMAT ||
+		state.format === 6 ||
+		state.format === 5 ||
+		state.format === 4 ||
+		state.format === 3
+	)
 		return decodeGame({ ...state, reports }, verify);
 	return reports.length === 0 ? decodeGame(state) : null;
 }

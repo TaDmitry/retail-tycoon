@@ -118,6 +118,36 @@ it('keeps the pending account dialog open and retries the same command after a l
 	expect(request.mock.calls[2]?.[1]?.body).toBe(request.mock.calls[1]?.[1]?.body);
 });
 
+it('allows an adaptive rule with no fixed draft and keeps a fixed quantity for switching back', async () => {
+	const game = createGame(crypto.randomUUID(), seed);
+	const cmd = {
+		kind: 'buy' as const,
+		gameId: game.id,
+		revision: game.revision,
+		outletId: 1,
+		commandId: crypto.randomUUID(),
+		lines: [{ productId: 'bread', quantity: 100, unitCents: 100 }],
+	};
+	const outcome = execute(game, cmd);
+	if ('error' in outcome) throw new Error(outcome.error);
+	sessionStorage.setItem('retail.guest', encodeGuest(outcome.game, [pack(cmd, outcome.effect)]));
+	const { user, dialog, field, submit } = await editor('guest');
+	const adapt = copy.game.adapt;
+	await user.type(field(text.threshold), '101');
+	await user.selectOptions(within(dialog).getByRole('combobox', { name: adapt.mode }), 'adaptive');
+	expect(field(adapt.coverage)).toHaveValue('3');
+	expect(within(dialog).getByText(/0 × \$1\.00 = \$0\.00/u)).toBeVisible();
+	await user.click(submit);
+	expect(await screen.findByText(copy.game.rule)).toBeVisible();
+	expect(readGuest()).toMatchObject({
+		game: { rules: [{ mode: 'adaptive', quantity: 1, coverageDays: 3 }] },
+	});
+	await user.click(screen.getByRole('button', { name: 'Edit rule · Bread' }));
+	const edit = screen.getByRole('dialog', { name: text.edit });
+	await user.selectOptions(within(edit).getByRole('combobox', { name: adapt.mode }), 'fixed');
+	expect(within(edit).getByRole('textbox', { name: text.quantity })).toHaveValue('1');
+});
+
 it('pages guest checks without rendering the full history and resets the page on filtering', async () => {
 	let game = createGame(crypto.randomUUID(), seed);
 	const entries: Entry[] = [];

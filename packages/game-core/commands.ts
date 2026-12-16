@@ -1,6 +1,18 @@
-import { type AutomationRule, configureRule, type RuleIntent, validRules } from './automation.ts';
+import {
+	type AutomationRule,
+	configureRule,
+	type RuleIntent,
+	validRuleMode,
+	validRules,
+} from './automation.ts';
 import { catalog } from './catalog.ts';
 import { availableBusiness, capital, safe, withdrawalLimit } from './finance.ts';
+import {
+	epochSummary,
+	type ForecastEpoch,
+	type ForecastStart,
+	renewForecasts,
+} from './forecast.ts';
 import { isNatural, type Stock } from './inventory.ts';
 import { develop, type Development } from './progression.ts';
 import { type Line, purchase, withStock } from './purchase.ts';
@@ -11,6 +23,7 @@ export { freeSpace, type Line, lineCost, quote } from './purchase.ts';
 export const MAX_PRICE_CENTS = 100_000;
 export type Intent =
 	| RuleIntent
+	| { kind: 'reset-adaptation' }
 	| { kind: 'advance'; day: number }
 	| { kind: 'buy'; lines: Line[] }
 	| { kind: 'price'; productId: string; retailCents: number }
@@ -23,12 +36,14 @@ export type Command = Intent & {
 	revision: number;
 	outletId: number | null;
 };
-export type Effect =
+export type Effect = (
+	| { kind: 'reset-adaptation'; forecastEpoch: ForecastEpoch }
 	| DayEffect
 	| { kind: 'rule'; rule: AutomationRule }
 	| { kind: 'buy'; cashCents: number; stockCents: number; quantity: number }
 	| { kind: 'price'; previousCents: number }
-	| { kind: 'withdraw' | Development; amountCents: number };
+	| { kind: 'withdraw' | Development; amountCents: number; forecastEpoch?: ForecastEpoch }
+) & { adaptationStart?: ForecastStart };
 export const failures = [
 	'changed',
 	'reuse',
@@ -72,7 +87,8 @@ export function isCommand(value: unknown): value is Command {
 	const size = Object.keys(value).length;
 	if (value.kind === 'rule')
 		return (
-			size === 11 &&
+			(value.mode === undefined ? size === 11 : size === 13) &&
+			validRuleMode(value.mode, value.coverageDays) &&
 			productKey(value.productId) &&
 			typeof value.threshold === 'number' &&
 			typeof value.quantity === 'number' &&
@@ -81,7 +97,8 @@ export function isCommand(value: unknown): value is Command {
 			typeof value.enabled === 'boolean'
 		);
 	if (value.kind === 'withdraw') return size === 6 && typeof value.amountCents === 'number';
-	if (value.kind === 'upgrade' || value.kind === 'open') return size === 5;
+	if (value.kind === 'upgrade' || value.kind === 'open' || value.kind === 'reset-adaptation')
+		return size === 5;
 	if (value.kind === 'advance') return size === 6 && isNatural(value.day) && value.day > 0;
 	if (value.kind === 'buy')
 		return (
@@ -168,6 +185,16 @@ export function execute(
 			case 'advance':
 				result = settle(game, typeof historical === 'object' ? historical : undefined, quotes);
 				break;
+			case 'reset-adaptation': {
+				if (!outlet) return { error: 'product' };
+				if (game.revision < game.adaptFromRevision) return { error: 'ruleError' };
+				const { forecasts, forecastEpoch } = renewForecasts(game, outlet);
+				result = {
+					game: { ...game, forecasts },
+					effect: { kind: 'reset-adaptation', forecastEpoch },
+				};
+				break;
+			}
 			case 'rule':
 				if (!outlet) return { error: 'product' };
 				result = configureRule(game, outlet, cmd);
@@ -175,6 +202,17 @@ export function execute(
 			case 'upgrade':
 			case 'open':
 				result = develop(game, cmd.kind, cmd.outletId);
+				if (
+					!('error' in result) &&
+					(result.effect.kind === 'upgrade' || result.effect.kind === 'open') &&
+					game.revision >= game.adaptFromRevision
+				) {
+					const outlet = result.game.outlets.find((item) => item.id === cmd.outletId);
+					if (!outlet) return { error: 'development' };
+					const { forecasts, forecastEpoch } = renewForecasts(result.game, outlet);
+					result.game.forecasts = forecasts;
+					result.effect.forecastEpoch = forecastEpoch;
+				}
 				break;
 			case 'withdraw':
 				result = withdraw(game, cmd.amountCents);
@@ -195,6 +233,13 @@ export function execute(
 			result.game.businessCents,
 			result.game.outlets.flatMap((item) => item.stock)
 		);
+		if (game.revision === game.adaptFromRevision) {
+			if (!game.forecasts.length) return { error: 'inconsistent' };
+			result.effect.adaptationStart = {
+				basis: game.forecastBasis,
+				epochs: game.forecasts.map(epochSummary),
+			};
+		}
 		result.game.revision = safe(BigInt(game.revision) + 1n);
 		return result;
 	} catch (error) {

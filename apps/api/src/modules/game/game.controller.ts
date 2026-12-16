@@ -20,7 +20,7 @@ import { DATABASE, type Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError } from '../../platform/errors/transport-error.js';
 import { AuthService } from '../auth/auth.service.js';
 import { readFinance } from './finance.js';
-import { applyCommand, readAutomation, readSaved } from './ledger.js';
+import { applyCommand, readAdaptation, readAutomation, readSaved } from './ledger.js';
 
 const command = z.union([
 	z.strictObject({ kind: z.literal('start') }),
@@ -32,6 +32,21 @@ const automationQuery = z.strictObject({
 	scope: z.union([z.literal('all'), z.coerce.number().int().min(1).max(2147483647)]),
 	result: z.enum(['all', 'purchased', 'skipped']),
 	page: z.coerce.number().int().min(1).max(1000000),
+});
+
+const adaptationQuery = z.strictObject({
+	version: z.string().min(1).max(64),
+	outletId: z
+		.string()
+		.regex(/^[1-9][0-9]{0,9}$/u)
+		.transform(Number)
+		.refine((outletId) => outletId <= 2147483647),
+	productId: z.string().regex(/^[a-z0-9-]{1,40}$/u),
+	page: z
+		.string()
+		.regex(/^[1-9][0-9]{0,6}$/u)
+		.transform(Number)
+		.refine((page) => page <= 1000000),
 });
 
 const financeQuery = z
@@ -85,6 +100,15 @@ export class GameController {
 		const filter = automationQuery.safeParse(input);
 		if (!filter.success) throw new BadRequestException();
 		return readAutomation(this.db, id, filter.data.version, filter.data);
+	}
+
+	@Get('adaptation')
+	async adaptation(@Req() request: Request, @Query() input: unknown) {
+		const { id } = await this.owner(request);
+		const parsed = adaptationQuery.safeParse(input);
+		if (!parsed.success) throw new BadRequestException();
+		const { version, ...filter } = parsed.data;
+		return readAdaptation(this.db, id, version, filter);
 	}
 
 	@Post()

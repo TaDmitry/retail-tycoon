@@ -11,13 +11,67 @@ export default {
 
 		game: {
 			automation: 'Automation',
+			adapt: {
+				resetDone: 'Forecasts reset for this outlet.',
+				label: 'Demand forecast',
+				mode: 'Purchase mode',
+				fixed: 'Fixed purchase',
+				adaptive: 'Adaptive purchase',
+				coverage: 'Coverage days',
+				coverageError: 'Enter a whole number of coverage days in this range:',
+				target: 'Target stock',
+				recommend: 'Recommended order',
+				forecastUsed: 'Forecast used for the order',
+				forecast: 'Forecast per day',
+				initial: 'Initial forecast',
+				current: 'Current forecast',
+				alpha: 'Smoothing coefficient',
+				count: 'Observations this epoch',
+				epoch: 'Adaptation epoch',
+				since: 'Epoch began on day',
+				last: 'Latest observation',
+				none: 'No observations in this epoch yet. Complete a day to see how the forecast changes.',
+				source: 'Source',
+				potential: 'Potential demand',
+				sold: 'Sold',
+				unmet: 'Unmet demand',
+				previous: 'Previous forecast',
+				next: 'Updated forecast',
+				fromDemand: 'Synthetic demand from the game simulation',
+				update:
+					'Potential demand, not units sold, updates the forecast. The coefficient gives the latest observation a weight of 20%.',
+				deficit: 'Some demand went unmet. The forecast still accounts for all requested units.',
+				limitations:
+					'This is a forecast of simulated demand, not market research or a guarantee of sales. Sharp price changes can temporarily reduce accuracy; future events and advertising could also change demand.',
+				noRule:
+					'Example using the default coverage. An enabled adaptive rule is needed to place the order.',
+				inactiveRule: 'This rule is disabled. The estimate is for comparison only.',
+				threshold:
+					'No order at the current stock level because stock is at or above the threshold.',
+				orderExplanation:
+					'Target stock is the forecast times coverage days, rounded up. The recommended order is the target minus current stock, never below zero.',
+				reset: 'Reset forecast',
+				confirm: 'Confirm reset',
+				resetInfo:
+					'Reset forecasts for every product at this outlet to the starting values for its current stage. Rules, history, money and stock stay unchanged. The day won’t advance.',
+				history: 'Forecast history',
+				loading: 'Loading forecast history…',
+				unavailable: 'Couldn’t load forecast history. Try again.',
+				noRows: 'No forecast events match this outlet and product.',
+				observation: 'Forecast updated',
+				start: 'Forecasts initialized',
+				resetEvent: 'Forecasts reset',
+				upgrade: 'Outlet upgraded',
+				open: 'Outlet opened',
+				decision: 'Adaptive decision before sales',
+			},
 			rule: 'Rule saved.',
 			ruleError: 'Check the product, stock threshold, order quantity and limits for this outlet.',
 			restock: {
 				rules: 'Restocking rules',
 				history: 'Execution history',
 				condition:
-					'If stock falls below the threshold, the outlet orders the specified quantity before sales.',
+					'If stock falls below the threshold, the outlet checks the order before sales. The rule uses a fixed or forecast-based quantity and buys only if the limits allow it.',
 				preview:
 					'This estimate does not guarantee a purchase. Earlier rules can use up cash or storage space.',
 				create: 'Create rule',
@@ -54,6 +108,7 @@ export default {
 				skipped: 'Skipped',
 				total: 'Cost of automatic purchases',
 				reasons: {
+					target: 'Stock already meets the target',
 					purchased: 'Purchased',
 					threshold: 'Stock is at or above the threshold',
 					price: 'Unit price exceeds the limit',

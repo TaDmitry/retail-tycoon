@@ -6,6 +6,7 @@ import {
 	decodeGuest,
 	encodeGuest,
 	type Entry,
+	entryCore,
 	execute,
 	type Game,
 	type Intent,
@@ -74,6 +75,9 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 		outlets: [{ rent, openedDay, ...outlet }],
 		expansionCents,
 		rules,
+		adaptFromRevision,
+		forecasts,
+		forecastBasis,
 		...legacy
 	} = start();
 	outlet.stock[0] = {
@@ -115,7 +119,7 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 		if (slot.kind !== 'saved') throw Error('Missing guest');
 		expect(slot.game.outlets[0].stock[0]).toMatchObject({ totalCostCents: 14000, retailCents: 50 });
 		const saved = decodeGuest(JSON.parse(slot.raw));
-		expect(saved?.entries).toEqual([
+		expect(saved?.entries.map(entryCore)).toEqual([
 			[cmd.commandId, 'buy', [['bread', 100, 100]]],
 			[price.commandId, 'price', 'bread', 134, 50],
 		]);
@@ -250,10 +254,11 @@ it('rejects reused day IDs and stale new commands without changing guest bytes',
 		});
 		expect(sessionStorage.getItem('retail.guest')).toBe(raw);
 		const saved = decodeGuest(JSON.parse(raw ?? 'null'));
-		const entry = saved?.entries[0];
+		const packed = saved?.entries[0];
+		const entry = packed && entryCore(packed);
 		if (entry?.[1] !== 'advance' || !entry[4][0]) throw Error('Missing day');
 		entry[4][0][4] = 1;
-		expect(decodeGuest(JSON.parse(encodeGuest(result.game, [entry])))).toBeNull();
+		expect(decodeGuest(JSON.parse(encodeGuest(result.game, packed ? [packed] : [])))).toBeNull();
 	} finally {
 		sessionStorage.removeItem('retail.guest');
 	}

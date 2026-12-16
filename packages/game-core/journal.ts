@@ -1,7 +1,9 @@
 import { type AutomationCheck, automationOrdinalBase } from './automation.ts';
 import { catalog } from './catalog.ts';
 import { availableBusiness, reservedRent, withdrawalLimit } from './finance.ts';
+import { type ForecastEpoch, initialForecast } from './forecast.ts';
 import type { Reconciliation, VerifiedCommand } from './history.ts';
+import { outletRules, type OutletType } from './inventory.ts';
 import { type Game, uuid, version } from './state.ts';
 
 export const operationNames = {
@@ -325,6 +327,25 @@ export interface AutomationView {
 	entries: AutomationEntry[];
 }
 
+function automationEntry(
+	gameId: string,
+	commandId: string,
+	day: number,
+	check: AutomationCheck,
+	index: number
+): AutomationEntry {
+	return {
+		...check,
+		id: [gameId, day, check.ruleId].join(':'),
+		day,
+		commandId,
+		operationId:
+			check.reason === 'purchased'
+				? commandId + ':' + String(automationOrdinalBase + index + 1)
+				: null,
+	};
+}
+
 export function localAutomation(
 	game: Game,
 	commands: VerifiedCommand[],
@@ -343,17 +364,134 @@ export function localAutomation(
 			if (filter.result !== 'all' && filter.result !== (purchased ? 'purchased' : 'skipped'))
 				continue;
 			if (count >= offset && entries.length < pageSize) {
-				entries.push({
-					...check,
-					id: [game.id, day, check.ruleId].join(':'),
-					day,
-					commandId,
-					operationId: purchased
-						? commandId + ':' + String(automationOrdinalBase + index + 1)
-						: null,
-				});
+				entries.push(automationEntry(game.id, commandId, day, check, index));
 			}
 			count++;
+		}
+	}
+	return { version: version(game), audit, count, entries };
+}
+
+export interface AdaptationFilter {
+	outletId: number;
+	productId: string;
+	page: number;
+}
+interface AdaptationBase {
+	id: string;
+	commandId: string;
+	day: number;
+	outletId: number;
+	productId: string;
+	epoch: number;
+	outletType: OutletType;
+	initialScaled: number;
+}
+type EpochEvent = 'start' | 'reset' | 'upgrade' | 'open';
+export type AdaptationEntry = AdaptationBase &
+	(
+		| { type: EpochEvent }
+		| {
+				type: 'observation';
+				previousScaled: number;
+				nextScaled: number;
+				demand: number;
+				sold: number;
+				unmet: number;
+				source: 'potential-demand';
+				decision: AutomationEntry | null;
+		  }
+	);
+export interface AdaptationView {
+	version: string;
+	audit: Reconciliation;
+	count: number;
+	entries: AdaptationEntry[];
+}
+
+export function localAdaptation(
+	game: Game,
+	commands: VerifiedCommand[],
+	audit: Reconciliation,
+	filter: AdaptationFilter
+): AdaptationView {
+	const { outletId, productId, page } = filter;
+	const offset = (page - 1) * pageSize;
+	let count = 0;
+	const entries: AdaptationEntry[] = [];
+	function append(make: () => AdaptationEntry) {
+		if (count >= offset && entries.length < pageSize) entries.push(make());
+		count++;
+	}
+	const outlet = game.outlets.find((item) => item.id === outletId);
+	const origin = commands.find(({ result }) => result.adaptationStart)?.result.adaptationStart;
+	if (origin && outlet?.stock.some((item) => item.productId === productId)) {
+		for (let i = commands.length - 1; i >= 0; i--) {
+			const command = commands[i];
+			if (!command) continue;
+			const { result, commandId, day } = command;
+			const id = (type: AdaptationEntry['type']) =>
+				[commandId, outletId, productId, type].join(':');
+			const base = (
+				type: AdaptationEntry['type'],
+				{ outletType, epoch }: Pick<ForecastEpoch, 'outletType' | 'epoch'>
+			) => {
+				return {
+					id: id(type),
+					commandId,
+					day,
+					outletId,
+					productId,
+					epoch,
+					outletType,
+					initialScaled: initialForecast(origin.basis, outletType, productId),
+				};
+			};
+			const event = (type: EpochEvent, epoch: ForecastEpoch) => {
+				if (!outletRules[epoch.outletType].products.some((item) => item.id === productId)) return;
+				append(() => ({ ...base(type, epoch), type }));
+			};
+			if (result.kind === 'advance') {
+				const tick = result.adaptation?.find((item) => item.outletId === outletId);
+				const lines = result.outlets
+					? result.outlets.find((item) => item.report.outletId === outletId)?.lines
+					: result.lines;
+				const index = lines?.findIndex((line) => line[0] === productId) ?? -1;
+				const changed = tick?.updates[index],
+					line = lines?.[index];
+				if (tick && changed && line) {
+					append(() => {
+						const [previousScaled, nextScaled] = changed;
+						const [, demand, sold] = line;
+						const checkIndex =
+							result.automation?.findIndex(
+								(check) =>
+									check.outletId === outletId && check.productId === productId && check.adaptive
+							) ?? -1;
+						const check = result.automation?.[checkIndex];
+						return {
+							...base('observation', tick),
+							type: 'observation',
+							previousScaled,
+							nextScaled,
+							demand,
+							sold,
+							unmet: demand - sold,
+							source: 'potential-demand',
+							decision: check ? automationEntry(game.id, commandId, day, check, checkIndex) : null,
+						};
+					});
+				}
+			} else if (
+				(result.kind === 'reset-adaptation' ||
+					result.kind === 'upgrade' ||
+					result.kind === 'open') &&
+				result.forecastEpoch?.outletId === outletId
+			) {
+				event(result.kind === 'reset-adaptation' ? 'reset' : result.kind, result.forecastEpoch);
+			}
+			const start = result.adaptationStart?.epochs.find((item) => item.outletId === outletId);
+			if (start) event('start', start);
 		}
 	}
 	return { version: version(game), audit, count, entries };

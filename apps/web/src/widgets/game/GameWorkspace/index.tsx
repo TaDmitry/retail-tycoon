@@ -256,7 +256,11 @@ export function GameWorkspace({
 								/>
 							))}
 						</nav>
-						{success && <strong role='status'>{labels[success]}</strong>}
+						{success && (
+							<strong role='status'>
+								{success === 'reset-adaptation' ? labels.adapt.resetDone : labels[success]}
+							</strong>
+						)}
 						{section === 'automation' ? (
 							<Automation
 								game={game}
@@ -266,7 +270,10 @@ export function GameWorkspace({
 								copy={labels}
 								controls={{
 									...controls,
-									feedback: lastAction === 'rule' ? controls.feedback : null,
+									feedback:
+										lastAction === 'rule' || lastAction === 'reset-adaptation'
+											? controls.feedback
+											: null,
 								}}
 								viewPurchase={(filter) => {
 									controls.clear();

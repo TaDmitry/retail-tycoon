@@ -1,7 +1,9 @@
 import {
 	type AutomationRule,
 	availableBusiness,
+	coverageDefault,
 	type FinanceFilter,
+	forecastOrder,
 	freeSpace,
 	type Game,
 	lineCost,
@@ -14,6 +16,7 @@ import type en from '@/shared/messages/en';
 import { Button } from '@/shared/ui';
 
 import { AutomationHistory } from './AutomationHistory';
+import { Forecast } from './Forecast';
 import styles from './GameWorkspace.module.scss';
 import { moneyFormatter } from './money';
 import { RuleEditor } from './RuleEditor';
@@ -36,13 +39,14 @@ export function Automation({
 	controls: Controls;
 	viewPurchase: (filter: FinanceFilter) => void;
 }) {
-	const [history, setHistory] = useState(false);
+	const [section, setSection] = useState<'rules' | 'history' | 'forecast'>('rules');
 	// undefined closes the dialog; null creates a rule for an unused product.
 	const [editing, setEditing] = useState<AutomationRule | null>();
 	const text = copy.restock;
 	const lang = locale === 'ru' ? 'ru' : 'en';
 	const money = moneyFormatter(locale);
 	const products = outletRules[outlet.type].products;
+	const forecasts = game.forecasts.find(({ outletId }) => outletId === outlet.id);
 	const rules = game.rules.filter((rule) => rule.outletId === outlet.id);
 	const unused = products.filter((product) => !rules.some((rule) => rule.productId === product.id));
 	const canCreate = !controls.busy && unused.length > 0;
@@ -53,20 +57,33 @@ export function Automation({
 		>
 			<h2 id='automation-heading'>{copy.automation}</h2>
 			<div className={styles.navigation}>
-				{([false, true] as const).map((showHistory) => (
+				{(['rules', 'history', 'forecast'] as const).map((view) => (
 					<Button
-						key={String(showHistory)}
-						aria-pressed={showHistory === history}
+						key={view}
+						className={view === 'forecast' ? styles.forecastTab : undefined}
+						aria-pressed={view === section}
 						disabled={controls.pending}
-						text={showHistory ? text.history : text.rules}
+						text={view === 'forecast' ? copy.adapt.label : text[view]}
 						onClick={() => {
 							controls.clear();
-							setHistory(showHistory);
+							setSection(view);
 						}}
 					/>
 				))}
 			</div>
-			{history ? (
+			{section === 'forecast' ? (
+				<Forecast
+					key={outlet.id}
+					game={game}
+					outlet={outlet}
+					forecasts={forecasts}
+					mode={mode}
+					locale={locale}
+					copy={copy}
+					controls={controls}
+					viewPurchase={viewPurchase}
+				/>
+			) : section === 'history' ? (
 				<AutomationHistory
 					game={game}
 					mode={mode}
@@ -103,6 +120,15 @@ export function Automation({
 							if (!product || !stock) return null;
 							const name = product.name[lang];
 							const toggle = rule.enabled ? text.disable : text.enable;
+							const adaptive = rule.mode === 'adaptive';
+							const forecast = forecasts?.products.find(
+								({ productId }) => productId === rule.productId
+							);
+							const coverage = rule.coverageDays ?? coverageDefault;
+							const quantity = adaptive
+								? forecast &&
+									forecastOrder(forecast.forecastScaled, coverage, stock.quantity).quantity
+								: rule.quantity;
 							return (
 								<li
 									key={rule.ruleId}
@@ -111,12 +137,20 @@ export function Automation({
 									<h3>{name}</h3>
 									<strong>{rule.enabled ? text.enabled : text.disabled}</strong>
 									<dl>
+										<dt>{copy.adapt.mode}</dt>
+										<dd>{adaptive ? copy.adapt.adaptive : copy.adapt.fixed}</dd>
 										<dt>{text.stock}</dt>
 										<dd>{stock.quantity}</dd>
 										<dt>{text.threshold}</dt>
 										<dd>{rule.threshold}</dd>
-										<dt>{text.quantity}</dt>
-										<dd>{rule.quantity}</dd>
+										{adaptive && (
+											<>
+												<dt>{copy.adapt.coverage}</dt>
+												<dd>{coverage}</dd>
+											</>
+										)}
+										<dt>{adaptive ? copy.adapt.recommend : text.quantity}</dt>
+										<dd>{quantity ?? copy.finance.noValue}</dd>
 										<dt>{text.maxUnit}</dt>
 										<dd>{rule.maxUnitCents === null ? text.noLimit : money(rule.maxUnitCents)}</dd>
 										<dt>{text.maxBudget}</dt>
@@ -125,13 +159,15 @@ export function Automation({
 										</dd>
 										<dt>{text.estimate}</dt>
 										<dd>
-											{money(
-												lineCost({
-													productId: rule.productId,
-													quantity: rule.quantity,
-													unitCents: product.costCents,
-												})
-											)}
+											{quantity === undefined
+												? copy.finance.noValue
+												: money(
+														lineCost({
+															productId: rule.productId,
+															quantity,
+															unitCents: product.costCents,
+														})
+													)}
 										</dd>
 									</dl>
 									<div className={styles.ruleActions}>
@@ -163,6 +199,7 @@ export function Automation({
 					{editing !== undefined && (
 						<RuleEditor
 							rule={editing}
+							forecasts={forecasts?.products}
 							products={editing ? products : unused}
 							outlet={outlet}
 							copy={copy}

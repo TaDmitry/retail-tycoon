@@ -2,6 +2,7 @@ export * from './automation.ts';
 export * from './catalog.ts';
 export * from './commands.ts';
 export * from './finance.ts';
+export * from './forecast.ts';
 export * from './history.ts';
 export * from './inventory.ts';
 export * from './journal.ts';
