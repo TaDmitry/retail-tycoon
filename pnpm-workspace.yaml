@@ -8,11 +8,14 @@ engineStrict: true
 nodeLinker: isolated
 hoist: false
 strictPeerDependencies: true
-packageExtensions:
-  '@nestjs/platform-express@12.6.3':
-    peerDependencies:
-      rxjs: '^7.1.0'
 overrides:
+  # The CLI pins an affected patch; remove when upstream requires a fixed minimatch.
+  '@nestjs/cli@12.0.15>minimatch': '11.0.13'
+  # Keep both packages in the Vitest lint plugin's declared ^8.71.2 range.
+  '@vitest/eslint-plugin@1.6.28>@typescript-eslint/scope-manager': '8.76.0'
+  '@vitest/eslint-plugin@1.6.28>@typescript-eslint/utils': '8.76.0'
+  # Verified math tokenization/rendering; remove when the extension accepts fixed KaTeX.
+  'micromark-extension-math@3.1.0>katex': '0.19.1'
   '@swc/core': '1.16.1'
   'body-parser@2.3.0': '2.4.0'
   'fast-uri@3.1.8': '3.1.9'
