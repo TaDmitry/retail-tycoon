@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import { AccountForm, accountRequest, type AccountViewer } from '@/features/auth/account';
+import { StoreScene } from '@/features/game/scene';
 import { accountGame } from '@/features/game/session';
 import type en from '@/shared/messages/en';
 import { Button, Modal, Title } from '@/shared/ui';
@@ -228,6 +229,10 @@ export function LandingView({
 	return (
 		<div className={styles.shell}>
 			<header className={styles.header}>
+				<p className={styles.brand}>
+					<span aria-hidden='true'>RT</span>
+					{copy.brand.street}
+				</p>
 				<nav
 					aria-label={copy.navigation}
 					className={styles.navigation}
@@ -274,51 +279,72 @@ export function LandingView({
 			</header>
 
 			<main className={styles.main}>
-				{intro}
-				<div className={styles.playActions}>
-					<Button
-						ref={primaryRef}
-						className={styles.primary}
-						text={copy[primaryLabels[state.kind]]}
-						aria-disabled={
-							gamePending || logoutPending || checking || (failed && !reader && !live)
-								? true
-								: undefined
-						}
-						aria-haspopup={state.kind === 'guest' ? 'dialog' : undefined}
-						onClick={activatePrimary}
+				<div className={styles.heroCopy}>
+					{intro}
+					<div className={styles.playActions}>
+						<Button
+							ref={primaryRef}
+							className={styles.primary}
+							text={copy[primaryLabels[state.kind]]}
+							aria-disabled={
+								gamePending || logoutPending || checking || (failed && !reader && !live)
+									? true
+									: undefined
+							}
+							aria-haspopup={state.kind === 'guest' ? 'dialog' : undefined}
+							onClick={activatePrimary}
+						/>
+						{live && (state.kind === 'viewer-error' || state.kind === 'checking-viewer') && (
+							<Button
+								text={copy.playAsGuest}
+								aria-haspopup='dialog'
+								onClick={(event) => {
+									setDialog({ kind: 'play', opener: event.currentTarget });
+								}}
+							/>
+						)}
+						{state.kind === 'saved' && (
+							<Button
+								text={copy.newGame}
+								disabled={gamePending || logoutPending}
+								aria-haspopup='dialog'
+								onClick={(event) => {
+									setDialog({
+										kind: 'reset',
+										saveVersion: state.saveVersion,
+										opener: event.currentTarget,
+									});
+								}}
+							/>
+						)}
+					</div>
+					<div
+						className={styles.status}
+						role='status'
+					>
+						{gamePending ? copy.wait : status}
+					</div>
+				</div>
+				<figure className={styles.poster}>
+					<StoreScene
+						stage='kiosk'
+						shops={[{ id: 1, stocked: 7, customers: 3 }]}
 					/>
-					{live && (state.kind === 'viewer-error' || state.kind === 'checking-viewer') && (
-						<Button
-							text={copy.playAsGuest}
-							aria-haspopup='dialog'
-							onClick={(event) => {
-								setDialog({ kind: 'play', opener: event.currentTarget });
-							}}
-						/>
-					)}
-					{state.kind === 'saved' && (
-						<Button
-							text={copy.newGame}
-							disabled={gamePending || logoutPending}
-							aria-haspopup='dialog'
-							onClick={(event) => {
-								setDialog({
-									kind: 'reset',
-									saveVersion: state.saveVersion,
-									opener: event.currentTarget,
-								});
-							}}
-						/>
-					)}
-				</div>
-				<div
-					className={styles.status}
-					role='status'
-				>
-					{gamePending ? copy.wait : status}
-				</div>
+					<figcaption>{copy.brand.caption}</figcaption>
+				</figure>
 			</main>
+			<ol
+				className={styles.journey}
+				aria-label={copy.brand.journey}
+			>
+				{(['kiosk', 'store', 'chain'] as const).map((stage, index) => (
+					<li key={stage}>
+						<span aria-hidden='true'>{String(index + 1).padStart(2, '0')}</span>
+						<strong>{copy.game[stage]}</strong>
+						<p>{copy.brand[stage]}</p>
+					</li>
+				))}
+			</ol>
 
 			{dialog && (
 				<Modal

@@ -32,6 +32,7 @@ import {
 	applyCommand,
 	readAdaptation,
 	readAutomation,
+	readEvents,
 	readSaved,
 	readSupplies,
 } from './ledger.js';
@@ -48,19 +49,28 @@ const purchaseHistoryQuery = z.strictObject({
 	page: z.coerce.number().int().min(1).max(1000000),
 });
 
+const outletQuery = z
+	.string()
+	.regex(/^[1-9][0-9]{0,9}$/u)
+	.transform(Number)
+	.refine((outletId) => outletId <= 2147483647);
+const pageQuery = z
+	.string()
+	.regex(/^[1-9][0-9]{0,6}$/u)
+	.transform(Number)
+	.refine((page) => page <= 1000000);
+
 const adaptationQuery = z.strictObject({
 	version: z.string().min(1).max(64),
-	outletId: z
-		.string()
-		.regex(/^[1-9][0-9]{0,9}$/u)
-		.transform(Number)
-		.refine((outletId) => outletId <= 2147483647),
+	outletId: outletQuery,
 	productId: z.string().regex(/^[a-z0-9-]{1,40}$/u),
-	page: z
-		.string()
-		.regex(/^[1-9][0-9]{0,6}$/u)
-		.transform(Number)
-		.refine((page) => page <= 1000000),
+	page: pageQuery,
+});
+
+const eventsQuery = z.strictObject({
+	version: z.string().min(1).max(64),
+	scope: z.union([z.literal('all'), outletQuery]),
+	page: pageQuery,
 });
 
 const financeQuery = z
@@ -132,6 +142,15 @@ export class GameController {
 		if (!parsed.success) throw new BadRequestException();
 		const { version, ...filter } = parsed.data;
 		return readSupplies(this.db, id, version, filter);
+	}
+
+	@Get('events')
+	async events(@Req() request: Request, @Query() input: unknown) {
+		const { id } = await this.owner(request);
+		const parsed = eventsQuery.safeParse(input);
+		if (!parsed.success) throw new BadRequestException();
+		const { version, ...filter } = parsed.data;
+		return readEvents(this.db, id, version, filter);
 	}
 
 	@Post('advance-step')

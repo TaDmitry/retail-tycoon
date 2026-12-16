@@ -13,14 +13,26 @@ import {
 	legacyEconomyVersion,
 	maxGameDay,
 } from './economy.ts';
+import {
+	applyEvents,
+	environmentFor,
+	type GameEvent,
+	normalTrafficBps,
+	type OutletEnvironment,
+	scaleVisitors,
+	stream,
+	validEnvironment,
+} from './events.ts';
 import { profit, type RentPayment, safe } from './finance.ts';
 import { type ForecastDay, recordDemand } from './forecast.ts';
 import { isNatural, issueStock } from './inventory.ts';
+import { expireAds } from './marketing.ts';
 import type { Game, TradingOutlet } from './state.ts';
 import { supplyDeliveries, type SupplyDelivery, supplySpend } from './suppliers.ts';
 import { matches, record } from './validation.ts';
 
 export interface Report {
+	environment?: OutletEnvironment[];
 	supplierSpendCents?: number;
 	automation?: AutomationSummary;
 	outlets?: OutletReport[];
@@ -51,6 +63,7 @@ export interface Observation {
 	demand: number[];
 }
 export interface DayEffect {
+	events?: GameEvent[];
 	deliveries?: SupplyDelivery[];
 	adaptation?: ForecastDay[];
 	quotes?: number[];
@@ -65,26 +78,21 @@ export interface OutletDay {
 	report: OutletReport;
 	lines: DayEffect['lines'];
 }
-function stream(key: string) {
-	// FNV-1a followed by Mulberry32. All integer operations use 32-bit words.
-	let state = 2166136261;
-	for (const char of key) state = Math.imul(state ^ char.charCodeAt(0), 16777619);
-	return () => {
-		state = (state + 0x6d2b79f5) | 0;
-		let x = Math.imul(state ^ (state >>> 15), state | 1);
-		x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
-		return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
-	};
-}
 export function attraction(price: number, market: number) {
 	return Math.max(0, Math.min(2, 2 - price / market));
 }
-export function observe(game: Game, outlet = game.outlets[0]): Observation {
+export function observe(
+	game: Game,
+	outlet = game.outlets[0],
+	trafficBps = normalTrafficBps
+): Observation {
 	const key = [game.seed, game.day, outlet.id].join('/') + '/';
 	const { outlets } = gameEconomy(game);
 	const { traffic, variation, products } = outlets[outlet.type];
-	const visitors =
-		traffic - variation + Math.floor(stream(key + 'visitors')() * (2 * variation + 1));
+	const visitors = scaleVisitors(
+		traffic - variation + Math.floor(stream(key + 'visitors')() * (2 * variation + 1)),
+		trafficBps
+	);
 	const customers = new Set<number>();
 	const demand = outlet.stock.map((row) => {
 		const item = products.find((product) => product.id === row.productId);
@@ -105,14 +113,20 @@ export function observe(game: Game, outlet = game.outlets[0]): Observation {
 	return { visitors, buyers: customers.size, demand };
 }
 
-function sell(game: Game, outlet: TradingOutlet, observation: Observation) {
+function sell(
+	game: Game,
+	outlet: TradingOutlet,
+	observation: Observation,
+	environment?: OutletEnvironment
+) {
 	const { day } = game;
 	const { traffic, variation } = gameEconomy(game).outlets[outlet.type];
 	const { visitors, buyers, demand } = observation;
+	const trafficBps = environment?.trafficBps ?? normalTrafficBps;
 	if (
 		!isNatural(visitors) ||
-		visitors < traffic - variation ||
-		visitors > traffic + variation ||
+		visitors < scaleVisitors(traffic - variation, trafficBps) ||
+		visitors > scaleVisitors(traffic + variation, trafficBps) ||
 		!isNatural(buyers) ||
 		buyers > visitors ||
 		demand.length !== outlet.stock.length
@@ -157,7 +171,7 @@ function sell(game: Game, outlet: TradingOutlet, observation: Observation) {
 		cashCents: revenueCents,
 		endingUnits,
 	};
-	return { outlet: { ...outlet, stock }, report, lines };
+	return { outlet: { ...outlet, stock }, report, lines, environment };
 }
 
 type Observations = ReadonlyMap<number, Observation>;
@@ -167,16 +181,26 @@ export function settle(
 	observations?: Observation | Observations,
 	quotes?: readonly number[]
 ) {
-	const supply = supplyDeliveries(initial);
+	const { game: afterEvents, events } = applyEvents(initial);
+	const supply = supplyDeliveries(
+		afterEvents,
+		new Set(events.flatMap((event) => event.delayedContracts))
+	);
 	const { game, checks } = replenish(supply.game, quotes);
 	const modern = game.stage !== 'kiosk';
 	const sales = [...game.outlets]
 		.sort((a, b) => a.id - b.id)
 		.map((outlet) => {
+			const environment = environmentFor(game, outlet.id, events);
 			const observation =
 				observations && ('demand' in observations ? observations : observations.get(outlet.id));
 			if (observations && !observation) throw new RangeError('Missing outlet observation');
-			return sell(game, outlet, observation ?? observe(game, outlet));
+			return sell(
+				game,
+				outlet,
+				observation ?? observe(game, outlet, environment?.trafficBps),
+				environment
+			);
 		});
 	let cash = safe(
 		sales.reduce((sum, { report }) => sum + BigInt(report.revenueCents), BigInt(game.businessCents))
@@ -184,7 +208,13 @@ export function settle(
 	let bankrupt = false;
 	const outlets: OutletDay[] = [];
 	for (const sale of sales) {
-		const { outlet, report } = sale;
+		const { outlet, report, environment } = sale;
+		if (environment) {
+			report.environment = [environment];
+			report.cashCents -= environment.cashLossCents;
+			const loss = safe(BigInt(environment.cashLossCents) + BigInt(environment.stockLossCents));
+			if (loss) report.operatingCents = loss;
+		}
 		const spent = supplySpend(supply.deliveries, outlet.id);
 		if (spent) {
 			report.supplierSpendCents = spent;
@@ -204,16 +234,18 @@ export function settle(
 				balanceCents: cash,
 				status: unpaid ? 'unpaid' : 'paid',
 			};
-			report.operatingCents = unpaid ? 0 : rent.amountCents;
+			const paid = unpaid ? 0 : rent.amountCents;
+			report.operatingCents = safe(BigInt(report.operatingCents ?? 0) + BigInt(paid));
+			report.cashCents -= paid;
+			cash -= paid;
+			if (!unpaid) outlet.rent = { ...rent, nextDay: rent.nextDay + rent.period };
+		}
+		if (report.operatingCents !== undefined)
 			report.netCents = profit(
 				report.revenueCents,
 				report.costCents,
 				report.operatingCents
 			).netCents;
-			report.cashCents -= report.operatingCents;
-			cash -= report.operatingCents;
-			if (!unpaid) outlet.rent = { ...rent, nextDay: rent.nextDay + rent.period };
-		}
 		if (modern)
 			outlets.push({
 				report: {
@@ -233,11 +265,13 @@ export function settle(
 	}
 	const progress =
 		game.revision >= game.adaptFromRevision
-			? sales.map(({ outlet, lines }) => {
-					const forecast = game.forecasts.find((row) => row.outletId === outlet.id);
-					if (!forecast) throw new RangeError('Missing forecast epoch');
-					return recordDemand(forecast, game.day, lines, game.economyVersion);
-				})
+			? sales
+					.filter((sale) => sale.environment?.event !== 'outage')
+					.map(({ outlet, lines }) => {
+						const forecast = game.forecasts.find((row) => row.outletId === outlet.id);
+						if (!forecast) throw new RangeError('Missing forecast epoch');
+						return recordDemand(forecast, game.day, lines, game.economyVersion);
+					})
 			: null;
 	const first = sales[0];
 	if (!first) throw new RangeError('Missing outlet');
@@ -249,8 +283,9 @@ export function settle(
 		: first.report;
 	const effect: DayEffect = {
 		kind: 'advance',
+		...(events.length ? { events } : {}),
 		...(supply.deliveries.length ? { deliveries: supply.deliveries } : {}),
-		...(progress ? { adaptation: progress.map(({ effect }) => effect) } : {}),
+		...(progress?.length ? { adaptation: progress.map(({ effect }) => effect) } : {}),
 		...(checks.length
 			? { quotes: checks.map((check) => check.unitCents), automation: checks }
 			: {}),
@@ -263,13 +298,18 @@ export function settle(
 	const result: Game = {
 		...game,
 		outlets: gameOutlets,
-		forecasts: progress ? progress.map(({ outlet }) => outlet) : game.forecasts,
+		forecasts: progress
+			? game.forecasts.map(
+					(outlet) =>
+						progress.find((row) => row.outlet.outletId === outlet.outletId)?.outlet ?? outlet
+				)
+			: game.forecasts,
 		businessCents: cash,
 		day: bankrupt || complete ? game.day : game.day + 1,
 		status: bankrupt ? 'bankrupt' : complete ? 'complete' : 'active',
 		reports: [...game.reports, report],
 	};
-	return { game: result, effect };
+	return { game: expireAds(result, result.day), effect };
 }
 
 function aggregateReport(day: number, outlets: OutletReport[]): Report {
@@ -291,11 +331,13 @@ function aggregateReport(day: number, outlets: OutletReport[]): Report {
 			| 'netCents'
 	) => safe(outlets.reduce((total, report) => total + BigInt(report[key] ?? 0), 0n));
 	const automation = networkSummary(outlets);
+	const environment = outlets.flatMap((outlet) => outlet.environment ?? []);
 	const supplierSpendCents = sum('supplierSpendCents');
 	return {
 		day,
 		outlets,
 		...(automation ? { automation } : {}),
+		...(environment.length ? { environment } : {}),
 		...(supplierSpendCents ? { supplierSpendCents } : {}),
 		visitors: sum('visitors'),
 		buyers: sum('buyers'),
@@ -327,6 +369,7 @@ function validOutletReport(
 		value.outletType !== 'store' ||
 		!Array.isArray(value.endingStock) ||
 		value.day !== day ||
+		(Object.hasOwn(value, 'environment') && !validEnvironment(value.environment, id)) ||
 		(Object.hasOwn(value, 'automation') &&
 			!validSummary(
 				value.automation,
@@ -337,7 +380,10 @@ function validOutletReport(
 		(Object.hasOwn(value, 'supplierSpendCents') &&
 			(!isNatural(value.supplierSpendCents) || !value.supplierSpendCents)) ||
 		Object.keys(value).length !==
-			(value.rent ? 18 : 17) + (value.automation ? 1 : 0) + (value.supplierSpendCents ? 1 : 0)
+			(value.rent ? 18 : 17) +
+				(value.automation ? 1 : 0) +
+				(value.supplierSpendCents ? 1 : 0) +
+				(value.environment ? 1 : 0)
 	)
 		return false;
 	const r = value as unknown as OutletReport;
@@ -355,12 +401,15 @@ function validOutletReport(
 		0
 	);
 	const { rent } = r;
-	const operating = rent?.status === 'paid' ? rent.amountCents : 0;
+	const { trafficBps, cashLossCents, stockLossCents } = reportEnvironment(r);
+	const paid = rent?.status === 'paid' ? rent.amountCents : 0;
+	const operating = paid + cashLossCents + stockLossCents;
 	return (
 		r.endingStock.length === rules.products.length &&
 		units === r.endingUnits &&
 		isNatural(r.visitors) &&
-		Math.abs(r.visitors - rules.traffic) <= rules.variation &&
+		r.visitors >= scaleVisitors(rules.traffic - rules.variation, trafficBps) &&
+		r.visitors <= scaleVisitors(rules.traffic + rules.variation, trafficBps) &&
 		isNatural(r.buyers) &&
 		r.buyers <= r.visitors &&
 		r.purchases === r.buyers &&
@@ -380,7 +429,11 @@ function validOutletReport(
 		r.operatingCents === operating &&
 		r.netCents === r.grossCents - operating &&
 		r.cashCents ===
-			r.revenueCents - operating - (r.automation?.totalCents ?? 0) - (r.supplierSpendCents ?? 0) &&
+			r.revenueCents -
+				paid -
+				cashLossCents -
+				(r.automation?.totalCents ?? 0) -
+				(r.supplierSpendCents ?? 0) &&
 		(rent === undefined ||
 			(record(rent) &&
 				Object.keys(rent).length === 3 &&
@@ -449,6 +502,9 @@ function checkReports(
 			continue;
 		}
 		const rent = r.rent;
+		if (Object.hasOwn(r, 'environment') && !validEnvironment(r.environment, 1)) return false;
+		const { trafficBps, cashLossCents, stockLossCents } = reportEnvironment(r);
+		const paid = rent?.status === 'paid' ? rent.amountCents : 0;
 		if (Object.hasOwn(r, 'automation') && !validSummary(r.automation, 1, kioskCatalog, capacity))
 			return false;
 		if (
@@ -458,15 +514,18 @@ function checkReports(
 			return false;
 		if (
 			Object.keys(item).length !==
-			(rent ? 15 : 12) + (r.automation ? 1 : 0) + (r.supplierSpendCents ? 1 : 0)
+			(rent ? 15 : cashLossCents || stockLossCents ? 14 : 12) +
+				(r.automation ? 1 : 0) +
+				(r.supplierSpendCents ? 1 : 0) +
+				(r.environment ? 1 : 0)
 		)
 			return false;
 		if (importedRentInvalid(r, index === reports.length - 1)) return false;
 		if (
 			r.day !== index + 1 ||
 			!isNatural(r.visitors) ||
-			r.visitors < traffic - variation ||
-			r.visitors > traffic + variation ||
+			r.visitors < scaleVisitors(traffic - variation, trafficBps) ||
+			r.visitors > scaleVisitors(traffic + variation, trafficBps) ||
 			!isNatural(r.buyers) ||
 			r.buyers > r.visitors ||
 			r.purchases !== r.buyers ||
@@ -483,7 +542,8 @@ function checkReports(
 			r.revenueCents < r.sold ||
 			r.cashCents !==
 				r.revenueCents -
-					(r.operatingCents ?? 0) -
+					paid -
+					cashLossCents -
 					(r.automation?.totalCents ?? 0) -
 					(r.supplierSpendCents ?? 0) ||
 			!isNatural(r.costCents) ||
@@ -497,15 +557,24 @@ function checkReports(
 	return revenue <= BigInt(Number.MAX_SAFE_INTEGER) && cost <= BigInt(Number.MAX_SAFE_INTEGER);
 }
 
+function reportEnvironment(report: Report) {
+	return (
+		report.environment?.[0] ?? { trafficBps: normalTrafficBps, cashLossCents: 0, stockLossCents: 0 }
+	);
+}
+
 function importedRentInvalid(report: Report, last: boolean) {
 	const rent = report.rent;
+	const { cashLossCents, stockLossCents } = reportEnvironment(report);
+	const loss = cashLossCents + stockLossCents;
 	if (!rent)
 		return (
 			Object.hasOwn(report, 'rent') ||
-			Object.hasOwn(report, 'operatingCents') ||
-			Object.hasOwn(report, 'netCents')
+			(loss
+				? report.operatingCents !== loss || report.netCents !== report.grossCents - loss
+				: Object.hasOwn(report, 'operatingCents') || Object.hasOwn(report, 'netCents'))
 		);
-	const operating = rent.status === 'paid' ? rent.amountCents : 0;
+	const operating = (rent.status === 'paid' ? rent.amountCents : 0) + loss;
 	return (
 		typeof rent !== 'object' ||
 		Object.keys(rent).length !== 3 ||

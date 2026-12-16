@@ -25,11 +25,18 @@ const profile1 = {
 	emaZeroCutoff: 0,
 } as const;
 export const legacyEconomyVersion = 1;
-export const currentEconomyVersion = 2;
-export type EconomyVersion = typeof legacyEconomyVersion | typeof currentEconomyVersion;
+export const v8EconomyVersion = 2;
+export const environmentEconomyVersion = 3;
+export const currentEconomyVersion = environmentEconomyVersion;
+export type EconomyVersion =
+	typeof legacyEconomyVersion | typeof v8EconomyVersion | typeof environmentEconomyVersion;
 export const maxGameDay = 2_147_483_000;
 export function isEconomyVersion(value: unknown): value is EconomyVersion {
-	return value === legacyEconomyVersion || value === currentEconomyVersion;
+	return (
+		value === legacyEconomyVersion ||
+		value === v8EconomyVersion ||
+		value === environmentEconomyVersion
+	);
 }
 const profile2 = { ...profile1, emaZeroCutoff: 2 } as const;
 export function economy(version: EconomyVersion) {

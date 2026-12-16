@@ -1,6 +1,7 @@
 import {
 	availableBusiness,
 	averageCostCents,
+	categories,
 	type FinanceFilter,
 	freeSpace,
 	type Game,
@@ -50,6 +51,8 @@ export function Purchases({
 	viewPurchase: (filter: FinanceFilter) => void;
 } & TradeProps) {
 	const [suppliers, setSuppliers] = useState(game.status !== 'active');
+	const [search, setSearch] = useState('');
+	const [category, setCategory] = useState('');
 	const [values, setValues] = useState<Record<string, string>>({});
 	const [review, setReview] = useState(false);
 	const money = moneyFormatter(locale);
@@ -59,6 +62,12 @@ export function Purchases({
 		const quantity = /^[0-9]{1,6}$/u.test(value) ? Number(value) : 0;
 		return { product, value, quantity, invalid: Boolean(value) && quantity === 0 };
 	});
+	const query = search.trim().toLocaleLowerCase(lang);
+	const visible = items.filter(
+		({ product }) =>
+			(!category || product.category === category) &&
+			(product.name[lang].toLocaleLowerCase(lang).includes(query) || product.id.includes(query))
+	);
 	const selected = items.filter((i) => i.quantity);
 	const lines = selected.map(({ product, quantity }) => ({
 		productId: product.id,
@@ -132,9 +141,50 @@ export function Purchases({
 						{copy.balance} {money(game.businessCents)} · {copy.finance.reserved}{' '}
 						{money(reservedRent(game))} · {copy.finance.available} {money(availableBusiness(game))}
 					</p>
+					<p>{copy.world.catalogHelp}</p>
+					<div className={styles.filters}>
+						<label htmlFor='purchase-search'>
+							{copy.search}
+							<Input
+								id='purchase-search'
+								type='search'
+								value={search}
+								onChange={(event) => {
+									setSearch(event.currentTarget.value);
+								}}
+							/>
+						</label>
+						<label>
+							{copy.category}
+							<select
+								value={category}
+								onChange={(event) => {
+									setCategory(event.currentTarget.value);
+								}}
+							>
+								<option value=''>{copy.all}</option>
+								{Object.entries(categories).map(([id, names]) => (
+									<option
+										key={id}
+										value={id}
+									>
+										{names[lang]}
+									</option>
+								))}
+							</select>
+						</label>
+						<Button
+							text={copy.reset}
+							onClick={() => {
+								setSearch('');
+								setCategory('');
+							}}
+						/>
+					</div>
+					{visible.length === 0 && <p role='status'>{copy.noResults}</p>}
 					<div className={styles.orderBody}>
 						<ul className={styles.items}>
-							{items.map(({ product, value, quantity, invalid }) => (
+							{visible.map(({ product, value, quantity, invalid }) => (
 								<li
 									key={product.id}
 									className={styles.orderItem}
@@ -180,6 +230,11 @@ export function Purchases({
 								{copy.balance} <strong>{money(game.businessCents)}</strong> · {copy.space}{' '}
 								{freeSpace(outlet)}
 							</span>
+							{(search || category) && (
+								<small>
+									{copy.world.selectedLines} · {selected.length}
+								</small>
+							)}
 							<strong aria-live='polite'>
 								{copy.total} · {invalid ? '–' : money(total)}
 							</strong>

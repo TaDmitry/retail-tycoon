@@ -28,7 +28,7 @@ import { expect, it } from 'vitest';
 import { playGuest } from './index';
 
 const seed = '00000000-0000-4000-8000-000000000001';
-const fresh = () => createGame(crypto.randomUUID(), seed);
+const fresh = () => createGame(crypto.randomUUID(), seed, 2);
 const bread: RuleIntent = {
 	kind: 'rule',
 	productId: 'bread',
@@ -312,6 +312,7 @@ it('continues V6 without historical backfill and verifies the first non-day comm
 		forecastBasis,
 		forecasts,
 		economyVersion,
+		marketingCents,
 		campaign,
 		freePlay,
 		...snapshotV6

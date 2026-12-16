@@ -22,7 +22,7 @@ import { expect, it } from 'vitest';
 
 const seed = '00000000-0000-4000-8000-000000000001';
 const id = '20000000-0000-4000-8000-000000000001';
-function run(initial = createGame(id, seed)) {
+function run(initial = createGame(id, seed, 2)) {
 	let game = initial;
 	const history: VerifiedCommand[] = [];
 	const entries: Entry[] = [];
@@ -61,9 +61,9 @@ function run(initial = createGame(id, seed)) {
 	};
 }
 
-it('pins V1–V7 economics on import and marks the native profile 2 before the first recorded day', () => {
+it('pins V1–V7 economics on import and preserves the historical profile 2 marker before its first recorded day', () => {
 	const native = run();
-	expect(native.game.format).toBe(8);
+	expect(native.game.format).toBe(9);
 	expect(gameEconomy(native.game).emaZeroCutoff).toBe(2);
 	const command = native.submit({ kind: 'price', productId: 'bread', retailCents: 99 }, 1);
 	expect(command.result).toHaveProperty('economyStart', 2);
@@ -72,7 +72,7 @@ it('pins V1–V7 economics on import and marks the native profile 2 before the f
 	);
 	const legacy = run(createGame(id, seed, legacyEconomyVersion));
 	for (let day = 1; day <= 31; day++) legacy.advance();
-	const { economyVersion, freePlay, campaign, ...v7 } = snapshot(legacy.game);
+	const { economyVersion, freePlay, campaign, marketingCents, ...v7 } = snapshot(legacy.game);
 	const restored = decodeGuest({ ...v7, format: 7, operations: legacy.entries });
 	expect(restored?.game).toEqual(legacy.game);
 	expect(restored?.commands).toEqual(legacy.history);
@@ -146,7 +146,7 @@ it('seals loss/final position on day 365 and continues via one non-monetary comm
 it('imports a completed V7 compact run and leaves its reports and finance IDs unchanged', () => {
 	const legacy = run(createGame(id, seed, legacyEconomyVersion));
 	while (legacy.game.status === 'active') legacy.advance();
-	const { economyVersion, campaign, freePlay, ...v7 } = snapshot(legacy.game);
+	const { economyVersion, campaign, freePlay, marketingCents, ...v7 } = snapshot(legacy.game);
 	const restored = decodeGuest({ ...v7, format: 7, operations: legacy.entries });
 	if (!restored) throw Error('Expected migrated V7');
 	expect(restored.game.campaign).toEqual(campaign);

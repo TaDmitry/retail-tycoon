@@ -9,6 +9,7 @@ import { finishedCampaign } from './campaign.ts';
 import {
 	economy,
 	type EconomyVersion,
+	environmentEconomyVersion,
 	gameEconomy,
 	legacyEconomyVersion,
 	maxGameDay,
@@ -21,6 +22,14 @@ import {
 	renewForecasts,
 } from './forecast.ts';
 import { isNatural, type Stock } from './inventory.ts';
+import {
+	type AdCampaign,
+	expireAds,
+	isMarketingOfferId,
+	type MarketingOfferId,
+	startAd,
+	validCampaigns,
+} from './marketing.ts';
 import { develop, type Development } from './progression.ts';
 import { type Line, purchase, withStock } from './purchase.ts';
 import { type DayEffect, type Observation, settle, validNewReport } from './simulation.ts';
@@ -31,6 +40,7 @@ export { freeSpace, type Line, lineCost, quote } from './purchase.ts';
 export const MAX_PRICE_CENTS = economy(legacyEconomyVersion).maxRetailCents;
 export type Intent =
 	| RuleIntent
+	| { kind: 'advertise'; offerId: MarketingOfferId; replaceCampaignId: string | null }
 	| { kind: 'continue-free-play' }
 	| { kind: 'supply-contract'; productId: string; quantity: number }
 	| { kind: 'cancel-supply'; productId: string }
@@ -48,6 +58,7 @@ export type Command = Intent & {
 	outletId: number | null;
 };
 export type Effect = (
+	| { kind: 'advertise'; campaign: AdCampaign; replacedCampaignId: string | null }
 	| { kind: 'reset-adaptation'; forecastEpoch: ForecastEpoch }
 	| { kind: 'continue-free-play' }
 	| { kind: 'supply-contract'; contract: SupplyContract }
@@ -75,6 +86,8 @@ export const failures = [
 	'priceError',
 	'ruleError',
 	'campaign',
+	'campaignChanged',
+	'marketingUnavailable',
 	'supplyExists',
 	'supplyMissing',
 	'supplyHorizon',
@@ -106,6 +119,13 @@ export function isCommand(value: unknown): value is Command {
 	)
 		return false;
 	const size = Object.keys(value).length;
+	if (value.kind === 'advertise')
+		return (
+			size === 7 &&
+			isMarketingOfferId(value.offerId) &&
+			(value.replaceCampaignId === null ||
+				(typeof value.replaceCampaignId === 'string' && uuid.test(value.replaceCampaignId)))
+		);
 	if (value.kind === 'continue-free-play') return size === 5;
 	if (value.kind === 'supply-contract')
 		return size === 7 && productKey(value.productId) && typeof value.quantity === 'number';
@@ -191,7 +211,11 @@ export function execute(
 ): Outcome {
 	if (game.id !== cmd.gameId || game.revision !== cmd.revision) return { error: 'changed' };
 	if (!isCommand(cmd)) return { error: 'changed' };
-	if (!validRules(game.rules, game.outlets, true) || !validContracts(game.contracts, game))
+	if (
+		!validRules(game.rules, game.outlets, true) ||
+		!validContracts(game.contracts, game) ||
+		!validCampaigns(game.campaigns, game)
+	)
 		return { error: 'inconsistent' };
 	if (
 		cmd.kind === 'advance' &&
@@ -209,11 +233,20 @@ export function execute(
 	try {
 		let result: Outcome;
 		switch (cmd.kind) {
+			case 'advertise':
+				if (game.economyVersion !== environmentEconomyVersion)
+					return { error: 'marketingUnavailable' };
+				if (!outlet) return { error: 'product' };
+				result = startAd(game, cmd.commandId, outlet.id, cmd.offerId, cmd.replaceCampaignId);
+				break;
 			case 'continue-free-play':
 				if (game.status !== 'complete' || !game.campaign || game.freePlay)
 					return { error: 'campaign' };
 				result = {
-					game: { ...game, day: game.day + 1, status: 'active', freePlay: true },
+					game: expireAds(
+						{ ...game, day: game.day + 1, status: 'active', freePlay: true },
+						game.day + 1
+					),
 					effect: { kind: cmd.kind },
 				};
 				break;

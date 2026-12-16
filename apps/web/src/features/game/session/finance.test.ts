@@ -21,7 +21,7 @@ import {
 } from '@retail-tycoon/game-core';
 import { expect, it } from 'vitest';
 
-const start = () => createGame(crypto.randomUUID(), '00000000-0000-4000-8000-000000000001');
+const start = () => createGame(crypto.randomUUID(), '00000000-0000-4000-8000-000000000001', 2);
 const bread = { productId: 'bread', quantity: 100, unitCents: 100 };
 function command(game: Game, intent: Intent): Command {
 	return {
@@ -136,6 +136,7 @@ it('preserves sales on the bankruptcy day and leaves the failed payment outside 
 		forecasts,
 		forecastBasis,
 		economyVersion,
+		marketingCents,
 		freePlay,
 		campaign,
 		...base
@@ -203,6 +204,7 @@ it('migrates V3 without retroactive rent or reserve and detects gaps, tampering 
 		forecasts,
 		forecastBasis,
 		economyVersion,
+		marketingCents,
 		freePlay,
 		campaign,
 		...old
@@ -279,6 +281,7 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		forecastBasis,
 		forecasts,
 		economyVersion,
+		marketingCents,
 		campaign,
 		freePlay,
 		opening,
@@ -305,6 +308,7 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		forecastBasis: priorForecastBasis,
 		forecasts: priorForecasts,
 		economyVersion: priorEconomyVersion,
+		marketingCents: priorMarketingCents,
 		campaign: priorCampaign,
 		freePlay: priorFreePlay,
 		...prior
@@ -328,6 +332,7 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		forecastBasis: completeForecastBasis,
 		forecasts: completeForecasts,
 		economyVersion: completeEconomyVersion,
+		marketingCents: completeMarketingCents,
 		campaign: completeCampaign,
 		freePlay: completeFreePlay,
 		...complete

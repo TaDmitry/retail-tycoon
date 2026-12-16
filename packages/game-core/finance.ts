@@ -58,7 +58,7 @@ export function availableBusiness(game: Game) {
 export function confirmedProfit(game: Game) {
 	return game.reports.reduce(
 		(sum, row) => sum + BigInt(row.netCents ?? row.grossCents),
-		-BigInt(game.expansionCents)
+		-BigInt(game.expansionCents) - BigInt(game.marketingCents)
 	);
 }
 

@@ -23,7 +23,7 @@ import { expect, it } from 'vitest';
 import { playGuest, readGuest } from './index';
 
 function start() {
-	return createGame(crypto.randomUUID(), crypto.randomUUID());
+	return createGame(crypto.randomUUID(), crypto.randomUUID(), 2);
 }
 function command(game: Game, intent: Intent) {
 	return {
@@ -79,6 +79,7 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 		forecasts,
 		forecastBasis,
 		economyVersion,
+		marketingCents,
 		freePlay,
 		campaign,
 		...legacy

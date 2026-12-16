@@ -1,9 +1,11 @@
 import { averageCostCents, catalog, categories, type Outlet } from '@retail-tycoon/game-core';
-import { useState } from 'react';
+import clsx from 'clsx';
+import { useId, useState } from 'react';
 
 import type en from '@/shared/messages/en';
 import { Button, Input, Title } from '@/shared/ui';
 
+import { Figures } from './FinanceHistory';
 import styles from './GameWorkspace.module.scss';
 import { moneyFormatter } from './money';
 import { type Controls, PriceEditor } from './Trade';
@@ -19,6 +21,7 @@ export function Inventory({
 	copy: typeof en.home.game;
 	locale: string;
 }) {
+	const productNamePrefix = useId();
 	const [search, setSearch] = useState('');
 	const [category, setCategory] = useState('');
 	const [availability, setAvailability] = useState('');
@@ -34,7 +37,8 @@ export function Inventory({
 			(category && product.category !== category) ||
 			(availability === 'in' && !row.quantity) ||
 			(availability === 'out' && row.quantity > 0) ||
-			!product.name[language].toLocaleLowerCase(language).includes(query)
+			(!product.name[language].toLocaleLowerCase(language).includes(query) &&
+				!product.id.includes(query))
 		)
 			return [];
 		return [{ product, row }];
@@ -56,6 +60,7 @@ export function Inventory({
 				{copy.outlet} · {outlet.type === 'kiosk' ? copy.rented : copy.store} · {copy.used} {used} /{' '}
 				{outlet.capacity}
 			</p>
+			<p>{copy.world.stockHelp}</p>
 			{used === 0 && <p>{copy.empty}</p>}
 			<div className={styles.filters}>
 				<label>
@@ -111,41 +116,62 @@ export function Inventory({
 			{visible.length === 0 ? (
 				<p role='status'>{copy.noResults}</p>
 			) : (
-				<ul className={styles.items}>
-					{visible.map(({ product, row }) => {
-						const average = averageCostCents(row);
-						return (
-							<li
-								key={product.id}
-								className={styles.item}
-							>
-								<h3>{product.name[language]}</h3>
-								<small>{categories[product.category][language]}</small>
-								<dl>
-									<dt>{copy.quantity}</dt>
-									<dd>{row.quantity}</dd>
-									<dt>{copy.purchase}</dt>
-									<dd>{money(product.costCents)}</dd>
-									<dt>{copy.market}</dt>
-									<dd>{money(product.marketCents)}</dd>
-									<dt>{copy.retail}</dt>
-									<dd>{money(row.retailCents)}</dd>
-									<dt>{copy.average}</dt>
-									<dd>{average === null ? '–' : money(average)}</dd>
-									<dt>{copy.value}</dt>
-									<dd>{money(row.totalCostCents)}</dd>
-								</dl>
-								<PriceEditor
-									controls={controls}
-									copy={copy}
-									product={product}
-									row={row}
-									locale={locale}
-								/>
-							</li>
-						);
-					})}
-				</ul>
+				<table
+					className={styles.dataTable}
+					aria-label={copy.inventory}
+				>
+					<thead>
+						<tr>
+							<th scope='col'>{copy.restock.product}</th>
+							<th scope='col'>{copy.quantity}</th>
+							<th scope='col'>{copy.retail}</th>
+						</tr>
+					</thead>
+					<tbody>
+						{visible.map(({ product, row }) => {
+							const average = averageCostCents(row);
+							const productNameId = productNamePrefix + '-' + product.id;
+							return (
+								<tr key={product.id}>
+									<th
+										scope='row'
+										aria-labelledby={productNameId}
+									>
+										<span
+											className={styles.productName}
+											id={productNameId}
+										>
+											{product.name[language]}
+										</span>
+										<small className={styles.tableObservation}>
+											{categories[product.category][language]}
+										</small>
+										<PriceEditor
+											controls={controls}
+											copy={copy}
+											product={product}
+											row={row}
+											locale={locale}
+										/>
+										<details className={clsx(styles.financeDetails, styles.tableExpansion)}>
+											<summary>{copy.world.stockDetails}</summary>
+											<Figures
+												items={[
+													[copy.purchase, money(product.costCents)],
+													[copy.market, money(product.marketCents)],
+													[copy.average, average === null ? '–' : money(average)],
+													[copy.value, money(row.totalCostCents)],
+												]}
+											/>
+										</details>
+									</th>
+									<td className={styles.tableNumber}>{row.quantity}</td>
+									<td className={styles.tableNumber}>{money(row.retailCents)}</td>
+								</tr>
+							);
+						})}
+					</tbody>
+				</table>
 			)}
 		</section>
 	);

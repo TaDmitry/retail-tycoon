@@ -1,6 +1,7 @@
 import type { AutomationReason, AutomationRule } from './automation.ts';
 import { type Command, type Effect, execute, isCommand } from './commands.ts';
 import type { EconomyVersion } from './economy.ts';
+import type { EventKind } from './events.ts';
 import { type RentPayment, rentTerms } from './finance.ts';
 import {
 	activateForecasts,
@@ -8,6 +9,7 @@ import {
 	type ForecastEpoch,
 	type ForecastStart,
 } from './forecast.ts';
+import type { AdCampaign } from './marketing.ts';
 import type { DayEffect, Observation } from './simulation.ts';
 import { FORMAT, type Game, hydrate, matches, openingGame, record, snapshot } from './state.ts';
 import type { DeliveryReason, SupplyContract } from './suppliers.ts';
@@ -39,6 +41,7 @@ type CompactCheck = [
 	],
 ];
 type CoreEntry =
+	| [id: string, kind: 'advertise', campaign: AdCampaign, replacedCampaignId: string | null]
 	| [id: string, kind: 'supply-contract', contract: SupplyContract]
 	| [id: string, kind: 'cancel-supply', outletId: number, productId: string, contractId: string]
 	| [id: string, kind: 'continue-free-play']
@@ -80,7 +83,15 @@ type CoreEntry =
 			scope: null,
 	  ];
 
+type CompactEvent = [
+	outletId: number,
+	kind: EventKind,
+	cashLossCents: number,
+	stock: [productId: string, quantity: number, costCents: number] | null,
+	delayedContracts: string[],
+];
 interface ForecastEvidence {
+	events?: CompactEvent[];
 	supplies?: [
 		contractId: string,
 		dueDay: number,
@@ -98,12 +109,24 @@ export type Entry =
 
 export function pack(cmd: Command, effect: Effect): Entry {
 	const core = packCore(cmd, effect);
+	const events =
+		effect.kind === 'advance'
+			? effect.events?.map((event): CompactEvent => [
+					event.outletId,
+					event.kind,
+					event.cashLossCents,
+					event.stockLoss
+						? [event.stockLoss.productId, event.stockLoss.quantity, event.stockLoss.costCents]
+						: null,
+					event.delayedContracts,
+				])
+			: undefined;
 	const start = effect.adaptationStart;
 	const economy = effect.economyStart;
 	const day = effect.kind === 'advance' ? effect.adaptation : undefined;
 	const deliveries = effect.kind === 'advance' ? effect.deliveries : undefined;
 	const epoch = 'forecastEpoch' in effect ? effect.forecastEpoch : undefined;
-	return start || day || epoch || economy || deliveries
+	return start || day || epoch || economy || deliveries || events
 		? [
 				cmd.commandId,
 				'forecast',
@@ -113,6 +136,7 @@ export function pack(cmd: Command, effect: Effect): Entry {
 					...(day ? { day } : {}),
 					...(epoch ? { epoch } : {}),
 					...(economy === undefined ? {} : { economy }),
+					...(events ? { events } : {}),
 					...(deliveries
 						? {
 								supplies: deliveries.map(
@@ -130,6 +154,8 @@ export function entryCore(entry: Entry) {
 }
 
 function packCore(cmd: Command, effect: Effect): CoreEntry {
+	if (cmd.kind === 'advertise' && effect.kind === cmd.kind)
+		return [cmd.commandId, cmd.kind, effect.campaign, effect.replacedCampaignId];
 	if (cmd.kind === 'supply-contract' && effect.kind === cmd.kind)
 		return [cmd.commandId, cmd.kind, effect.contract];
 	if (cmd.kind === 'cancel-supply' && effect.kind === cmd.kind && cmd.outletId !== null)
@@ -235,6 +261,14 @@ function unpack(game: Game, entry: CoreEntry): Command {
 		outletId: game.outlets[0].id,
 	};
 	switch (entry[1]) {
+		case 'advertise':
+			return {
+				...common,
+				kind: entry[1],
+				outletId: entry[2].outletId,
+				offerId: entry[2].offerId,
+				replaceCampaignId: entry[3],
+			};
 		case 'supply-contract': {
 			const { outletId, productId, quantity } = entry[2];
 			return { ...common, kind: entry[1], outletId, productId, quantity };
@@ -361,6 +395,9 @@ function compareGame(compare: Compare, rebuilt: Game, saved: Game, legacyCompact
 	compare('personalCents', rebuilt.personalCents, saved.personalCents);
 	compare('stage', rebuilt.stage, saved.stage);
 	compare('expansionCents', rebuilt.expansionCents, saved.expansionCents);
+	compare('marketingCents', rebuilt.marketingCents, saved.marketingCents);
+	if (rebuilt.revision === saved.revision)
+		correction(compare, rebuilt.campaigns, saved.campaigns, 'campaigns');
 	correction(compare, rebuilt.rules, saved.rules, 'rules');
 	if (rebuilt.revision === saved.revision)
 		correction(compare, rebuilt.contracts, saved.contracts, 'contracts');
@@ -598,6 +635,7 @@ export function inspectGuest(value: unknown, repeatId?: string) {
 	}
 	if (
 		(value.format !== FORMAT &&
+			value.format !== 8 &&
 			value.format !== 7 &&
 			value.format !== 6 &&
 			value.format !== 5 &&
@@ -608,7 +646,7 @@ export function inspectGuest(value: unknown, repeatId?: string) {
 		return null;
 	const game = hydrate(state, [], false);
 	if (!game) return null;
-	const legacyCompact = value.format !== FORMAT;
+	const legacyCompact = value.format !== FORMAT && value.format !== 8;
 	const result = replay(game, operations, true, repeatId, legacyCompact);
 	return {
 		...result,

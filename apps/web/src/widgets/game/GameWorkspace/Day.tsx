@@ -1,10 +1,18 @@
-import { catalog, type Game, type Report, type TradingOutlet } from '@retail-tycoon/game-core';
+import {
+	catalog,
+	environmentEconomyVersion,
+	type Game,
+	type Report,
+	type TradingOutlet,
+} from '@retail-tycoon/game-core';
 import clsx from 'clsx';
 import { type ReactNode, useState } from 'react';
 
+import { StoreScene } from '@/features/game/scene';
 import type en from '@/shared/messages/en';
 import { Button, Input, Progress } from '@/shared/ui';
 
+import { DailyEnvironment } from './Events';
 import { Figures } from './FinanceHistory';
 import styles from './GameWorkspace.module.scss';
 import scene from './Kiosk.module.scss';
@@ -14,30 +22,67 @@ interface Props {
 	copy: typeof en.home.game;
 	locale: string;
 }
+function outletReport(latest: Report | undefined, outletId: number) {
+	return (
+		latest?.outlets?.find((item) => item.outletId === outletId) ??
+		(!latest?.outlets && outletId === 1 ? latest : undefined)
+	);
+}
+
 export function Kiosk({
 	game,
 	outlet,
 	copy,
 	locale,
 	guide,
-}: Props & { outlet: TradingOutlet; guide?: ReactNode }) {
+	openReport,
+	openEvents,
+}: Props & {
+	outlet: TradingOutlet;
+	guide?: ReactNode;
+	openReport: (day: number) => void;
+	openEvents: () => void;
+}) {
 	const report = game.reports.at(-1);
-	const latest =
-		report?.outlets?.find((item) => item.outletId === outlet.id) ??
-		(!report?.outlets && outlet.id === 1 ? report : undefined);
+	const latest = outletReport(report, outlet.id);
 	const stock = outlet.stock;
 	const units = stock.reduce((sum, row) => sum + row.quantity, 0);
 	const inStock = stock.filter((row) => row.quantity > 0).length;
-	const lang = locale === 'ru' ? 'ru' : 'en';
 	const money = moneyFormatter(locale);
+	const news = latest?.environment?.find((row) => row.outletId === outlet.id)?.event;
+	const shops = game.outlets.map((item) => {
+		const last = outletReport(report, item.id);
+		return {
+			id: item.id,
+			stocked: item.stock.filter(({ quantity }) => quantity > 0).length,
+			customers: last?.buyers ?? 0,
+			delivery: Boolean(last?.supplierSpendCents),
+			outage: last?.environment?.some((row) => row.outletId === item.id && row.event === 'outage'),
+		};
+	});
 	return (
 		<section
 			className={scene.overview}
 			aria-label={copy.overview}
 		>
+			<figure className={scene.street}>
+				<div className={scene.streetHead}>
+					<span>{copy.world.scene}</span>
+					<strong>{copy[game.stage]}</strong>
+				</div>
+				<StoreScene
+					stage={game.stage}
+					shops={shops}
+					selected={outlet.id}
+				/>
+				<figcaption>
+					{copy.world.active} · {copy[outlet.type]} {outlet.id}
+				</figcaption>
+			</figure>
 			<div className={scene.summary}>
 				<span className={scene.outletLabel}>
-					{copy[outlet.type]} {outlet.id}
+					{copy[outlet.type]} {outlet.id} ·{' '}
+					{outlet.type === 'kiosk' ? copy[outlet.tenure] : copy.rentedStore}
 				</span>
 				<h2>{latest ? copy.lastDay + ' · ' + String(latest.day) : copy.shop.floor}</h2>
 				<label className={scene.capacity}>
@@ -68,64 +113,42 @@ export function Kiosk({
 								<dd>{money(latest.grossCents)}</dd>
 							</div>
 						</dl>
-						{!guide && <p>{copy.shop.plan}</p>}
+						<div className={scene.sceneActions}>
+							<Button
+								text={copy.ending.openReport}
+								onClick={() => {
+									openReport(latest.day);
+								}}
+							/>
+							{news && (
+								<Button
+									text={copy.events.name[news]}
+									onClick={openEvents}
+								/>
+							)}
+						</div>
 					</>
 				) : (
 					<p>{units ? copy.shop.ready : copy.shop.empty}</p>
 				)}
 				{guide}
 			</div>
-			<div
-				className={scene.street}
-				aria-hidden='true'
-			>
-				<div
-					className={scene.shop}
-					data-store={outlet.type === 'store'}
-				>
-					<div className={scene.awning} />
-					<div className={scene.shelves}>
-						{stock.map((row) => (
-							<span
-								key={row.productId}
-								className={scene.slot}
-								data-stocked={row.quantity > 0}
-								title={
-									(catalog.find((item) => item.id === row.productId)?.name[lang] ?? '') +
-									' · ' +
-									String(row.quantity)
-								}
-							>
-								<i />
-							</span>
-						))}
-					</div>
-					<div className={scene.counter}>
-						{copy[outlet.type]} {outlet.id}
-					</div>
-				</div>
-				<div
-					className={scene.queue}
-					aria-hidden='true'
-				>
-					{Array.from(
-						{ length: Math.min(outlet.type === 'store' ? 9 : 6, latest?.buyers ?? 0) },
-						(_, i) => (
-							<i key={i} />
-						)
-					)}
-				</div>
-			</div>
 		</section>
 	);
 }
+
 export function Journal({
 	game,
 	copy,
 	locale,
 	selected,
 	select,
-}: Props & { selected: number | undefined; select: (day: number) => void }) {
+	openEvents,
+}: Props & {
+	selected: number | undefined;
+	select: (day: number) => void;
+	openEvents: () => void;
+}) {
 	const [scope, setScope] = useState(0);
 	const [jump, setJump] = useState('');
 	const latest = game.reports.at(-1);
@@ -229,6 +252,20 @@ export function Journal({
 					/>
 				</form>
 			)}
+			<div
+				className={styles.reportSignal}
+				aria-label={copy.sold + ' / ' + copy.demand}
+				key={report.day}
+			>
+				<label>
+					{copy.sold} · {report.sold} / {report.demand}
+					<Progress
+						value={report.sold}
+						max={Math.max(1, report.demand)}
+					/>
+				</label>
+				<p>{copy.world.historyHint}</p>
+			</div>
 			<dl className={clsx(styles.metrics, styles.reportMetrics)}>
 				{(['revenueCents', 'costCents', 'grossCents', 'cashCents'] as const).map((key) => (
 					<div key={key}>
@@ -278,6 +315,14 @@ export function Journal({
 					</div>
 				)}
 			</dl>
+			{game.economyVersion === environmentEconomyVersion && (
+				<DailyEnvironment
+					report={report}
+					copy={copy}
+					locale={locale}
+					openEvents={openEvents}
+				/>
+			)}
 			{automation && (
 				<>
 					<h3>{text.summary}</h3>

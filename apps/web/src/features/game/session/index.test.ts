@@ -6,6 +6,7 @@ import {
 	createOutlet,
 	decodeGame,
 	encodeGuest,
+	FORMAT,
 	isGame,
 	issueStock,
 	kioskCatalog,
@@ -116,6 +117,7 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 		forecastBasis,
 		forecasts,
 		economyVersion,
+		marketingCents,
 		campaign,
 		freePlay,
 		...legacyBase
@@ -133,7 +135,7 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 		expect(readGuest()).toEqual({ kind: 'saved', raw, game: { ...current, economyVersion: 1 } });
 		expect(sessionStorage.getItem('retail.guest')).toBe(raw);
 		expect(decodeGame({ ...legacy, day: 2 })).toBeNull();
-		expect(decodeGame({ ...legacy, format: 9 })).toBeNull();
+		expect(decodeGame({ ...legacy, format: FORMAT + 1 })).toBeNull();
 		const slot = current.outlets[0].stock[0];
 		if (!slot) throw Error('Missing stock');
 		for (const patch of [

@@ -4,6 +4,7 @@ import {
 	currentEconomyVersion,
 	economy,
 	type EconomyVersion,
+	environmentEconomyVersion,
 	isEconomyVersion,
 	legacyEconomyVersion,
 	maxGameDay,
@@ -19,12 +20,13 @@ import {
 } from './forecast.ts';
 import { createOutlet, isNatural, isValuation, type Outlet, outletRules } from './inventory.ts';
 import { decodeLegacyGame } from './legacy-state.ts';
+import { type AdCampaign, validCampaigns } from './marketing.ts';
 import { type Report, validReports } from './simulation.ts';
 import { type SupplyContract, validContracts } from './suppliers.ts';
 import { matches, record, uuid } from './validation.ts';
 
 export { matches, record, uuid } from './validation.ts';
-export const FORMAT = 8;
+export const FORMAT = 9;
 type Start = ReturnType<typeof economy>['start'];
 
 interface Opening {
@@ -46,6 +48,8 @@ export interface Game {
 	economyVersion: EconomyVersion;
 	freePlay: boolean;
 	campaign: CampaignOutcome | null;
+	marketingCents: number;
+	campaigns?: AdCampaign[];
 	contracts?: SupplyContract[];
 	day: number;
 	status: 'active' | 'complete' | 'bankrupt';
@@ -77,6 +81,7 @@ export function createGame(
 		economyVersion,
 		freePlay: false,
 		campaign: null,
+		marketingCents: 0,
 		start: { ...start },
 		day: start.day,
 		status: 'active',
@@ -175,6 +180,15 @@ function validOutlet(
 
 export function decodeGame(value: unknown, verify = true): Game | null {
 	if (!record(value)) return null;
+	if (value.format === 8) {
+		if (
+			value.economyVersion === environmentEconomyVersion ||
+			Object.hasOwn(value, 'marketingCents') ||
+			Object.hasOwn(value, 'campaigns')
+		)
+			return null;
+		return decodeGame({ ...value, format: FORMAT, marketingCents: 0 }, verify);
+	}
 	if (value.format === 5) {
 		if (Object.hasOwn(value, 'rules')) return null;
 		const upgraded = decodeGame({ ...value, format: 6, rules: [] }, verify);
@@ -195,6 +209,7 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 			economyVersion,
 			freePlay: false,
 			campaign: null,
+			marketingCents: 0,
 			format: FORMAT,
 			adaptFromRevision: state.revision,
 			forecasts: [],
@@ -215,6 +230,7 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 		!isNatural(value.day) ||
 		!value.day ||
 		value.day > (allowFree ? maxGameDay : start.campaignDays) ||
+		(native && !isNatural(value.marketingCents)) ||
 		!isNatural(value.businessCents) ||
 		!isNatural(value.personalCents) ||
 		!isNatural(value.expansionCents) ||
@@ -234,7 +250,11 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 		(value.stage === 'chain' && value.outlets[0].type !== 'store') ||
 		!validReports(value.reports, economyVersion, allowFree) ||
 		Object.keys(value).length !==
-			(native ? 22 + Number(Object.hasOwn(value, 'contracts')) : value.format === 6 ? 16 : 19)
+			(native
+				? 23 + Number(Object.hasOwn(value, 'contracts')) + Number(Object.hasOwn(value, 'campaigns'))
+				: value.format === 6
+					? 16
+					: 19)
 	)
 		return null;
 	if (value.opening !== null) {
@@ -267,6 +287,7 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 				economyVersion,
 				freePlay: false,
 				campaign: null,
+				marketingCents: 0,
 			}) as unknown as Game;
 	if (native && (typeof value.freePlay !== 'boolean' || !validCampaign(value.campaign, snapshot)))
 		return null;
@@ -277,7 +298,8 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 		return null;
 	if (
 		!validRules(value.rules, snapshot.outlets, verify) ||
-		(native && !validContracts(value.contracts, snapshot))
+		(native &&
+			(!validContracts(value.contracts, snapshot) || !validCampaigns(value.campaigns, snapshot)))
 	)
 		return null;
 	if (
@@ -287,6 +309,17 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 				Object.hasOwn(report, 'supplierSpendCents') ||
 				report.outlets?.some((row) => Object.hasOwn(row, 'supplierSpendCents'))
 		)
+	)
+		return null;
+	if (
+		economyVersion !== environmentEconomyVersion &&
+		(snapshot.marketingCents !== 0 ||
+			snapshot.campaigns !== undefined ||
+			snapshot.reports.some(
+				(report) =>
+					Object.hasOwn(report, 'environment') ||
+					report.outlets?.some((item) => Object.hasOwn(item, 'environment'))
+			))
 	)
 		return null;
 	let game = snapshot;
@@ -369,7 +402,8 @@ function consistent(game: Game) {
 		game.revision - initial.revision >= game.reports.length + game.rules.length &&
 		game.personalCents >= initial.personalCents &&
 		(status !== 'active' || game.outlets.every((outlet) => outlet.rent.nextDay >= game.day)) &&
-		capital(game) === capital(initial) + reportProfit - BigInt(game.expansionCents)
+		capital(game) ===
+			capital(initial) + reportProfit - BigInt(game.expansionCents) - BigInt(game.marketingCents)
 	);
 }
 
@@ -387,6 +421,7 @@ export function hydrate(state: unknown, reports: unknown, verify = true) {
 	if (!record(state) || !Array.isArray(reports) || Object.hasOwn(state, 'reports')) return null;
 	if (
 		state.format === FORMAT ||
+		state.format === 8 ||
 		state.format === 7 ||
 		state.format === 6 ||
 		state.format === 5 ||

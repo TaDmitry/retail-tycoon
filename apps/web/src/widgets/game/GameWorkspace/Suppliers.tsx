@@ -157,7 +157,11 @@ function DeliveryHistory({
 									<summary>
 										{copy.day} {day} · {copy.outlet} {outletId} ·{' '}
 										{productName(entry.productId, lang)} ·{' '}
-										{entry.reason === 'purchased' ? text.purchased : text.skipped}
+										{entry.reason === 'purchased'
+											? text.purchased
+											: entry.reason === 'delay'
+												? text.delayed
+												: text.skipped}
 									</summary>
 									<p>{text.reason[entry.reason]}</p>
 									<Terms

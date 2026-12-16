@@ -21,6 +21,7 @@ import {
 	isGame,
 	localAdaptation,
 	localAutomation,
+	localEvents,
 	localFinance,
 	localSupplies,
 	outletRules,
@@ -46,9 +47,24 @@ import { testAuth } from './auth-config.js';
 function withoutForecasts<
 	T extends Pick<
 		Game,
-		'adaptFromRevision' | 'forecastBasis' | 'forecasts' | 'economyVersion' | 'freePlay' | 'campaign'
+		| 'adaptFromRevision'
+		| 'forecastBasis'
+		| 'forecasts'
+		| 'economyVersion'
+		| 'freePlay'
+		| 'campaign'
+		| 'marketingCents'
 	>,
->({ adaptFromRevision, forecastBasis, forecasts, economyVersion, freePlay, campaign, ...old }: T) {
+>({
+	adaptFromRevision,
+	forecastBasis,
+	forecasts,
+	economyVersion,
+	freePlay,
+	campaign,
+	marketingCents,
+	...old
+}: T) {
 	return old;
 }
 
@@ -1298,7 +1314,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		async () => {
 			assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
 			const fresh = await readGame(sessionCookie);
-			await writeSnapshot({ ...snapshot(fresh), seed: legacyV2.seed });
+			await writeSnapshot(snapshot(createGame(fresh.id, legacyV2.seed, 2)));
 			next = await readGame(sessionCookie);
 			while (next.day < 30)
 				await accept({ ...intent(next), outletId: null, kind: 'advance', day: next.day });
@@ -1613,7 +1629,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 				});
 				prior = outcome.game;
 			}
-			const { economyVersion, campaign, freePlay, ...original } = snapshot(prior);
+			const { economyVersion, campaign, freePlay, marketingCents, ...original } = snapshot(prior);
 			assert(campaign?.result === 'lost');
 			const old = { ...original, format: 7 };
 			await writeSnapshot(old);
@@ -1662,7 +1678,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		async () => {
 			assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
 			const fresh = await readGame(sessionCookie);
-			await writeSnapshot({ ...snapshot(fresh), seed: legacyV2.seed });
+			await writeSnapshot(snapshot(createGame(fresh.id, legacyV2.seed, 2)));
 			next = await readGame(sessionCookie);
 			const before = next;
 			await accept({ ...intent(next), kind: 'supply-contract', productId: 'bread', quantity: 75 });
@@ -1811,6 +1827,164 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 			assert.deepEqual(
 				(await finance({ query: fourth.commandId + ':-80' })).operations,
 				exact.operations
+			);
+		}
+	);
+
+	await context.test(
+		'charges one advertisement, replays event loss with paid rent and projects the exact receipt',
+		async () => {
+			assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
+			const opened = await readGame(sessionCookie);
+			assert.equal(opened.economyVersion, 3);
+			const seed = '00000000-0000-4000-8000-000000000004';
+			await writeSnapshot(snapshot(createGame(opened.id, seed, 3)));
+			next = await readGame(sessionCookie);
+			const close = () =>
+				({ ...intent(next), kind: 'advance', outletId: null, day: next.day }) as const;
+			while (next.day < 8) await accept(close());
+			const opening = next;
+			const leaflet = {
+				...intent(next),
+				kind: 'advertise',
+				offerId: 'leaflets',
+				replaceCampaignId: null,
+			} as const;
+			const challenger = { ...leaflet, commandId: randomUUID() };
+			const registrations = await Promise.all([post(leaflet), post(challenger)]);
+			assert.deepEqual(registrations.map((row) => row.status).sort(), [201, 412]);
+			next = await readGame(sessionCookie);
+			const ad = next.campaigns?.[0];
+			assert(ad);
+			const winner = ad.campaignId === leaflet.commandId ? leaflet : challenger;
+			assert.equal(next.businessCents, opening.businessCents - 10000);
+			assert.equal(next.marketingCents, 10000);
+			assert.deepEqual(next.reports, opening.reports);
+			const exact = await finance({ type: 'marketing', query: winner.commandId + ':1' });
+			assert.equal(exact.count, 1);
+			assert.deepEqual(
+				exact.operations.map((row) => [
+					row.source,
+					row.outflow,
+					row.operating,
+					row.offerId,
+					row.campaignId,
+				]),
+				[['marketing', 10000, 10000, 'leaflets', ad.campaignId]]
+			);
+			assert.deepEqual(await (await post(winner)).json(), { game: next });
+			const unchanged = next;
+			const stale = {
+				...intent(next),
+				kind: 'advertise',
+				offerId: 'online',
+				replaceCampaignId: randomUUID(),
+			} as const;
+			assert.equal((await post(stale)).status, 422);
+			assert.deepEqual(await readGame(sessionCookie), unchanged);
+			const replacement = {
+				...intent(next),
+				kind: 'advertise',
+				offerId: 'online',
+				replaceCampaignId: ad.campaignId,
+			} as const;
+			await rollback(replacement);
+			await accept(replacement);
+			assert.equal(next.marketingCents, 40000);
+			assert.deepEqual(
+				next.campaigns?.map(({ offerId, startDay, endDay }) => [offerId, startDay, endDay]),
+				[['online', 8, 37]]
+			);
+			await accept(close());
+			assert.deepEqual(
+				next.reports[7]?.environment?.map(({ offerId, trafficBps }) => [offerId, trafficBps]),
+				[['online', 12500]]
+			);
+			while (next.day < 30) await accept(close());
+			await accept({
+				...intent(next),
+				kind: 'buy',
+				lines: [{ productId: 'bread', quantity: 100, unitCents: 100 }],
+			});
+			const theft = close();
+			await rollback(theft);
+			await accept(theft);
+			const report = next.reports.at(-1);
+			assert(report);
+			assert.equal(report.day, 30);
+			assert.deepEqual(report.environment, [
+				{
+					outletId: 1,
+					offerId: 'online',
+					trafficBps: 12500,
+					event: 'theft',
+					cashLossCents: 2000,
+					stockLossCents: 300,
+				},
+			]);
+			assert.equal(report.operatingCents, 32300);
+			assert.equal(report.rent?.status, 'paid');
+			const financeDay = await finance({ from: 30, to: 30, scope: 1 });
+			assert.equal(financeDay.period?.rent, '30000');
+			const loss = await finance({ type: 'event-loss', query: theft.commandId + ':-120' });
+			assert.equal(loss.count, 1);
+			assert.deepEqual(
+				loss.operations.map((row) => [
+					row.source,
+					row.eventKind,
+					row.outflow,
+					row.operating,
+					row.inventoryQuantity,
+					row.inventoryCents,
+				]),
+				[['event', 'theft', 2000, 2300, -3, -300]]
+			);
+			assert.deepEqual(await (await post(theft)).json(), { game: next });
+			const eventsPath = (scope: string, page: number) =>
+				gamePath +
+				'/events?' +
+				new URLSearchParams({ version: version(next), scope, page: String(page) }).toString();
+			assert.equal((await request(eventsPath('1', 1))).status, 401);
+			assert.equal((await request(eventsPath('1', 1), { cookie: otherCookie })).status, 412);
+			assert.equal(
+				(await request(eventsPath('1', 1) + '&result=all', { cookie: sessionCookie })).status,
+				400
+			);
+			while (next.day <= 38) await accept(close());
+			assert.equal(next.reports[36]?.environment?.[0]?.offerId, 'online');
+			assert.equal(next.reports[37]?.environment?.[0]?.offerId ?? null, null);
+			assert.equal(next.campaigns, undefined);
+			const rows = await ledger();
+			const replay = reconcile(
+				next,
+				rows.map((row) => ({ ...row, commandId: row.command_id, outletId: row.outlet_id }))
+			);
+			assert.equal(replay.audit.status, 'balanced');
+			assert.deepEqual(
+				await finance({ from: 30, to: 30, scope: 1 }),
+				localFinance(next, replay.commands, replay.audit, {
+					...defaultFilter,
+					from: 30,
+					to: 30,
+					scope: 1,
+				})
+			);
+			const events = localEvents(next, replay.commands, replay.audit, { scope: 1, page: 1 });
+			assert(
+				events.entries.some(
+					(row) => row.day === 30 && row.operationId === theft.commandId + ':-120'
+				)
+			);
+			assert.deepEqual(
+				await (await request(eventsPath('1', 1), { cookie: sessionCookie })).json(),
+				events
+			);
+			await restart();
+			assert.deepEqual(await readGame(sessionCookie), next);
+			assert.deepEqual(await ledger(), rows);
+			assert.deepEqual(
+				await (await request(eventsPath('1', 1), { cookie: sessionCookie })).json(),
+				events
 			);
 		}
 	);

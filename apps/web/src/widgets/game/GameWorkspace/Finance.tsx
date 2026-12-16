@@ -226,7 +226,13 @@ export function Finance({
 			aria-labelledby='finance-title'
 			className={styles.inventory}
 		>
-			<h2 id='finance-title'>{text.summary}</h2>
+			<h2
+				id='finance-title'
+				tabIndex={-1}
+			>
+				{text.summary}
+			</h2>
+			<p>{copy.world.ledgerHelp}</p>
 			{current && (
 				<>
 					<h3>{text.current}</h3>
@@ -365,6 +371,7 @@ export function Finance({
 							linkedId={filter === initialFilter ? initialFilter.query : undefined}
 							rows={view.operations}
 							copy={text}
+							eventNames={copy.events.name}
 							language={language}
 							money={money}
 							related={(id) => {

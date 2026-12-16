@@ -33,7 +33,7 @@ import { expect, it } from 'vitest';
 import { playGuest } from './index';
 
 const seed = '00000000-0000-4000-8000-000000000001';
-const start = () => createGame(crypto.randomUUID(), seed);
+const start = () => createGame(crypto.randomUUID(), seed, 2);
 const bread: RuleIntent = {
 	kind: 'rule',
 	productId: 'bread',
@@ -214,6 +214,7 @@ it('sells receipts immediately and restores a V5 journal without restating price
 		forecastBasis,
 		forecasts,
 		economyVersion,
+		marketingCents,
 		campaign,
 		freePlay,
 		...legacy

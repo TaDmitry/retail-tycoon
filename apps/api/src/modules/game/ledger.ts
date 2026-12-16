@@ -7,6 +7,8 @@ import {
 	type AutomationView,
 	type Command,
 	type Effect,
+	type EventFilter,
+	type EventView,
 	execute,
 	type Game,
 	hydrate,
@@ -15,6 +17,7 @@ import {
 	type JournalCommand,
 	localAdaptation,
 	localAutomation,
+	localEvents,
 	localSupplies,
 	matches,
 	reconcile,
@@ -65,7 +68,7 @@ async function readHistoryView<View>(
 	db: Database,
 	owner: string,
 	expected: string,
-	name: 'automation' | 'adaptation' | 'supplies',
+	name: 'automation' | 'adaptation' | 'supplies' | 'events',
 	project: (history: Awaited<ReturnType<typeof readHistory>>) => View
 ): Promise<View> {
 	try {
@@ -110,6 +113,17 @@ export function readSupplies(
 ): Promise<SupplyView> {
 	return readHistoryView(db, owner, expected, 'supplies', ({ game, commands, audit }) =>
 		localSupplies(game, commands, audit, filter)
+	);
+}
+
+export function readEvents(
+	db: Database,
+	owner: string,
+	expected: string,
+	filter: EventFilter
+): Promise<EventView> {
+	return readHistoryView(db, owner, expected, 'events', ({ game, commands, audit }) =>
+		localEvents(game, commands, audit, filter)
 	);
 }
 

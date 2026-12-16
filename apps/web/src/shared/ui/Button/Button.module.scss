@@ -22,8 +22,16 @@
 
 	background: var(--color-white);
 
+	transition:
+		background-color 140ms var(--retail-lift-ease),
+		border-color 140ms var(--retail-lift-ease);
+
 	&:hover:not(:disabled, [aria-disabled='true']) {
 		background: var(--color-accent-muted);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		transition: none;
 	}
 }
 

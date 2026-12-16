@@ -36,6 +36,8 @@ export function Progression({
 		}
 	}, [confirming]);
 	const money = moneyFormatter(locale);
+	const stages = ['kiosk', 'store', 'chain'] as const;
+	const stageIndex = stages.indexOf(game.stage);
 	const kind = game.stage === 'kiosk' ? 'upgrade' : 'open';
 	const quote = developmentQuote(game, kind, kind === 'upgrade' ? game.outlets[0].id : 2);
 	const next = outletRules.store;
@@ -72,6 +74,21 @@ export function Progression({
 			aria-labelledby='progression-heading'
 		>
 			<h2 id='progression-heading'>{copy.progression}</h2>
+			<ol
+				className={styles.stageRail}
+				aria-label={copy.world.stagePath}
+			>
+				{stages.map((stage, index) => (
+					<li
+						key={stage}
+						aria-current={index === stageIndex ? 'step' : undefined}
+						data-reached={index <= stageIndex}
+					>
+						<span aria-hidden='true'>{String(index + 1).padStart(2, '0')}</span>
+						<strong>{copy[stage]}</strong>
+					</li>
+				))}
+			</ol>
 			<p>
 				{copy.stage} · <strong>{copy[game.stage]}</strong>
 			</p>

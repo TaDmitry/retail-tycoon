@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import {
+	activeAd,
 	availableBusiness,
 	type Command,
 	confirmedProfit,
@@ -11,6 +12,7 @@ import {
 	type Entry,
 	execute,
 	type Intent,
+	type MarketingOfferId,
 	operationRows,
 	outletRules,
 	pack,
@@ -20,7 +22,8 @@ type Product = (typeof outletRules.kiosk.products)[number];
 type Policy =
 	| { mode: 'none' }
 	| {
-			mode: 'manual' | 'adaptive' | 'fixed' | 'supplier';
+			mode: 'manual' | 'adaptive' | 'fixed' | 'supplier' | 'combined';
+			offerId?: MarketingOfferId;
 			retail: (p: Product) => number;
 			stock: number;
 	  };
@@ -49,11 +52,23 @@ const policies: Record<string, Policy> = {
 		retail: (p) => Math.round(p.marketCents + 0.5 * p.costCents),
 		stock: 3,
 	},
+	advertising: {
+		mode: 'manual',
+		offerId: 'online',
+		retail: (p) => Math.round(p.marketCents + 0.5 * p.costCents),
+		stock: 3,
+	},
+	combined: {
+		mode: 'combined',
+		offerId: 'combined',
+		retail: (p) => Math.round(p.marketCents + 0.5 * p.costCents),
+		stock: 3,
+	},
 };
-function play(i: number, policy: Policy) {
+function play(i: number, policy: Policy, profile: 2 | 3) {
 	const seed = '00000000-0000-4000-8000-' + String(i).padStart(12, '0');
 	let seq = 0,
-		game = createGame('20000000-0000-4000-8000-000000000001', seed);
+		game = createGame('20000000-0000-4000-8000-000000000001', seed, profile);
 	let upgrade = 0,
 		open = 0,
 		checks = 0,
@@ -90,6 +105,14 @@ function play(i: number, policy: Policy) {
 				send({ kind: 'open' }, 2);
 			}
 			for (const outlet of game.outlets) {
+				if (
+					open &&
+					policy.offerId &&
+					!activeAd(game, outlet.id) &&
+					availableBusiness(game) >= 100_000
+				) {
+					send({ kind: 'advertise', offerId: policy.offerId, replaceCampaignId: null }, outlet.id);
+				}
 				let budget = availableBusiness(game),
 					room = outlet.capacity - outlet.stock.reduce((sum, row) => sum + row.quantity, 0);
 				const lines = [];
@@ -100,12 +123,19 @@ function play(i: number, policy: Policy) {
 					const threshold = p.baseDemand * (outlet.type === 'kiosk' ? 2 : policy.stock);
 					if (row.retailCents !== retailCents)
 						send({ kind: 'price', productId: p.id, retailCents }, outlet.id);
-					if (open && policy.mode === 'supplier' && p.id === 'bread') {
+					if (
+						open &&
+						(policy.mode === 'supplier' || policy.mode === 'combined') &&
+						p.id === 'bread'
+					) {
 						if (game.day === open)
 							send({ kind: 'supply-contract', productId: p.id, quantity: 75 }, outlet.id);
 						continue;
 					}
-					if (open && (policy.mode === 'fixed' || policy.mode === 'adaptive')) {
+					if (
+						open &&
+						(policy.mode === 'fixed' || policy.mode === 'adaptive' || policy.mode === 'combined')
+					) {
 						if (game.day === open)
 							send(
 								{
@@ -116,7 +146,7 @@ function play(i: number, policy: Policy) {
 									enabled: true,
 									maxUnitCents: p.costCents,
 									maxBudgetCents: null,
-									mode: policy.mode,
+									mode: policy.mode === 'fixed' ? 'fixed' : 'adaptive',
 									coverageDays: 3,
 								},
 								outlet.id
@@ -145,10 +175,18 @@ function play(i: number, policy: Policy) {
 
 	const restored = decodeGuest(JSON.parse(encodeGuest(game, entries)));
 	assert(restored?.audit.status === 'balanced');
-	const deliveries = restored.commands
-		.flatMap(operationRows)
-		.filter((row) => row.type === 'buy' && row.source === 'contract');
-	if (policy.mode === 'supplier') assert(deliveries.length > 0);
+	const ops = restored.commands.flatMap(operationRows);
+	const deliveries = ops.filter((row) => row.type === 'buy' && row.source === 'contract');
+	const ads = ops.filter((row) => row.type === 'marketing');
+	const events = restored.commands.flatMap(({ result }) =>
+		result.kind === 'advance' ? (result.events ?? []) : []
+	);
+	if (profile === 2) assert.equal(events.length, 0);
+	assert.equal(
+		game.marketingCents,
+		ads.reduce((sum, row) => sum + (row.outflow ?? 0), 0)
+	);
+	if (policy.mode === 'supplier' || policy.mode === 'combined') assert(deliveries.length > 0);
 	else assert.equal(deliveries.length, 0);
 	const cap = (game.businessCents + stock) / 100;
 	const win = cap >= 100_000 && game.status === 'complete' && game.stage === 'chain';
@@ -159,6 +197,12 @@ function play(i: number, policy: Policy) {
 	return {
 		cap,
 		win,
+		marketingSpentCents: game.marketingCents,
+		events: events.length,
+		eventLossCents: events.reduce(
+			(sum, row) => sum + row.cashLossCents + (row.stockLoss?.costCents ?? 0),
+			0
+		),
 		deliveries: deliveries.length,
 		supplierInflowCents: deliveries.reduce((sum, row) => sum + (row.inventoryCents ?? 0), 0),
 		day: game.day,
@@ -187,21 +231,41 @@ console.log(
 		targetCapitalUsd: 100_000,
 	})
 );
-for (const [name, p] of Object.entries(policies)) {
-	const runs = Array.from({ length: 12 }, (_, i) => play(i + 1, p));
-	console.log(
-		JSON.stringify({
-			name,
-			n: runs.length,
-			win: runs.filter((r) => r.win).length,
-			bankrupt: runs.filter((r) => r.bankrupt).length,
-			capital: bounds(runs.map((r) => r.cap)),
-			day: bounds(runs.map((r) => r.day)),
-			network: bounds(runs.map((r) => r.open)),
-			profit: bounds(runs.map((r) => r.profit)),
-			deliveries: bounds(runs.map((r) => r.deliveries)),
-			supplierInflowCents: bounds(runs.map((r) => r.supplierInflowCents)),
-			typical: runs[0],
-		})
-	);
+for (const profile of [2, 3] as const) {
+	let careful: number[] = [];
+	for (const [name, p] of Object.entries(policies)) {
+		if (p.mode !== 'none' && p.offerId && profile === 2) continue;
+		const runs = Array.from({ length: 12 }, (_, i) => play(i + 1, p, profile));
+		if (name === 'careful') careful = runs.map((r) => r.cap);
+		const pairedAgainstCareful =
+			name === 'advertising'
+				? bounds(
+						runs.map((r, i) => {
+							const control = careful[i];
+							assert(control !== undefined);
+							return Math.round((r.cap - control) * 100) / 100;
+						})
+					)
+				: null;
+		console.log(
+			JSON.stringify({
+				name,
+				profile,
+				n: runs.length,
+				win: runs.filter((r) => r.win).length,
+				bankrupt: runs.filter((r) => r.bankrupt).length,
+				capital: bounds(runs.map((r) => r.cap)),
+				day: bounds(runs.map((r) => r.day)),
+				network: bounds(runs.map((r) => r.open)),
+				profit: bounds(runs.map((r) => r.profit)),
+				deliveries: bounds(runs.map((r) => r.deliveries)),
+				supplierInflowCents: bounds(runs.map((r) => r.supplierInflowCents)),
+				marketingSpentCents: bounds(runs.map((r) => r.marketingSpentCents)),
+				events: bounds(runs.map((r) => r.events)),
+				eventLossCents: bounds(runs.map((r) => r.eventLossCents)),
+				pairedAgainstCareful,
+				typical: runs[0],
+			})
+		);
+	}
 }

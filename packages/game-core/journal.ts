@@ -1,35 +1,41 @@
 import { type AutomationCheck, automationOrdinalBase } from './automation.ts';
 import { catalog } from './catalog.ts';
+import { type EventKind, eventOrdinalBase, type GameEvent } from './events.ts';
 import { availableBusiness, reservedRent, withdrawalLimit } from './finance.ts';
 import { type ForecastEpoch, initialForecast } from './forecast.ts';
 import type { Reconciliation, VerifiedCommand } from './history.ts';
 import { outletRules, type OutletType } from './inventory.ts';
+import type { MarketingOfferId } from './marketing.ts';
 import { type Game, uuid, version } from './state.ts';
 import { type SupplierId, type SupplyDelivery, supplyOrdinalBase } from './suppliers.ts';
 
 export const operationNames = {
-	buy: { ru: 'Закупка товара', en: 'Stock purchase' },
-	sale: { ru: 'Продажа товара', en: 'Product sale' },
-	price: { ru: 'Изменение цены', en: 'Price change' },
-	rent: { ru: 'Оплата аренды', en: 'Rent payment' },
-	unpaid: { ru: 'Неоплаченная аренда', en: 'Unpaid rent' },
-	withdraw: { ru: 'Личный вывод', en: 'Personal withdrawal' },
-	upgrade: { ru: 'Улучшение ларька', en: 'Kiosk upgrade' },
-	open: { ru: 'Открытие магазина', en: 'Store opening' },
-	advance: { ru: 'Проведение дня', en: 'Day closing' },
+	'buy': { ru: 'Закупка товара', en: 'Stock purchase' },
+	'marketing': { ru: 'Реклама', en: 'Advertising' },
+	'event-loss': { ru: 'Потери от события', en: 'Event loss' },
+	'sale': { ru: 'Продажа товара', en: 'Product sale' },
+	'price': { ru: 'Изменение цены', en: 'Price change' },
+	'rent': { ru: 'Оплата аренды', en: 'Rent payment' },
+	'unpaid': { ru: 'Неоплаченная аренда', en: 'Unpaid rent' },
+	'withdraw': { ru: 'Личный вывод', en: 'Personal withdrawal' },
+	'upgrade': { ru: 'Улучшение ларька', en: 'Kiosk upgrade' },
+	'open': { ru: 'Открытие магазина', en: 'Store opening' },
+	'advance': { ru: 'Проведение дня', en: 'Day closing' },
 } as const;
 export type OperationType = keyof typeof operationNames;
 export const operationTypes = Object.keys(operationNames) as OperationType[];
 export const sourceByType = {
-	buy: 'manual',
-	price: 'manual',
-	withdraw: 'manual',
-	upgrade: 'manual',
-	open: 'manual',
-	sale: 'simulation',
-	advance: 'simulation',
-	rent: 'contract',
-	unpaid: 'contract',
+	'buy': 'manual',
+	'marketing': 'marketing',
+	'event-loss': 'event',
+	'price': 'manual',
+	'withdraw': 'manual',
+	'upgrade': 'manual',
+	'open': 'manual',
+	'sale': 'simulation',
+	'advance': 'simulation',
+	'rent': 'contract',
+	'unpaid': 'contract',
 } as const;
 export const contributionFields = [
 	'revenue',
@@ -58,7 +64,10 @@ export interface Operation extends Partial<Contribution> {
 	day: number;
 	outletId: number | null;
 	type: OperationType;
-	source?: 'automation' | 'contract';
+	source?: 'automation' | 'contract' | 'marketing' | 'event';
+	campaignId?: string;
+	offerId?: MarketingOfferId;
+	eventKind?: EventKind;
 	contractId?: string;
 	supplierId?: SupplierId;
 	ruleId?: string;
@@ -166,6 +175,19 @@ export function operationRows({
 				previousCents: result.previousCents,
 			},
 		];
+	if (result.kind === 'advertise') {
+		const { costCents, campaignId, offerId } = result.campaign;
+		return [
+			{
+				...row('marketing', 1),
+				source: 'marketing',
+				campaignId,
+				offerId,
+				operating: costCents,
+				outflow: costCents,
+			},
+		];
+	}
 	if (result.kind === 'withdraw')
 		return [{ ...row('withdraw', 1), outflow: result.amountCents, withdrawn: result.amountCents }];
 	if (result.kind === 'open' || result.kind === 'upgrade')
@@ -178,6 +200,25 @@ export function operationRows({
 		})) ?? [{ report: result.report, lines: result.lines, id: outletId ?? 1 }];
 		let offset = 0;
 		const operations: Operation[] = [];
+		for (const [index, event] of (result.events ?? []).entries()) {
+			const { outletId, kind: eventKind, cashLossCents, stockLoss } = event;
+			if (!cashLossCents && !stockLoss) continue;
+			operations.push({
+				...row('event-loss', eventOrdinalBase + index + 1, outletId),
+				source: 'event',
+				eventKind,
+				operating: cashLossCents + (stockLoss?.costCents ?? 0),
+				outflow: cashLossCents,
+				...(stockLoss
+					? {
+							productId: stockLoss.productId,
+							quantity: stockLoss.quantity,
+							inventoryQuantity: -stockLoss.quantity,
+							inventoryCents: stockLoss.costCents === 0 ? 0 : -stockLoss.costCents,
+						}
+					: {}),
+			});
+		}
 		for (const [index, delivery] of (result.deliveries ?? []).entries()) {
 			if (delivery.reason !== 'purchased') continue;
 			const { supplierId, contractId, outletId, productId, quantity, unitCents, totalCents } =
@@ -560,6 +601,53 @@ export function localSupplies(
 					commandId,
 					day,
 					operationId: purchased ? commandId + ':' + String(supplyOrdinalBase + index + 1) : null,
+				});
+			count++;
+		}
+	}
+	return { version: version(game), audit, count, entries };
+}
+
+export interface EventFilter {
+	scope: 'all' | number;
+	page: number;
+}
+export const defaultEventFilter: EventFilter = { scope: 'all', page: 1 };
+export interface EventEntry extends GameEvent {
+	id: string;
+	day: number;
+	commandId: string;
+	operationId: string | null;
+}
+export interface EventView {
+	version: string;
+	audit: Reconciliation;
+	count: number;
+	entries: EventEntry[];
+}
+export function localEvents(
+	game: Game,
+	commands: VerifiedCommand[],
+	audit: Reconciliation,
+	filter: EventFilter
+): EventView {
+	const offset = (filter.page - 1) * pageSize;
+	const entries: EventEntry[] = [];
+	let count = 0;
+	for (const { result, day, commandId } of commands.toReversed()) {
+		if (result.kind !== 'advance' || !result.events) continue;
+		for (const [index, event] of result.events.entries()) {
+			if (filter.scope !== 'all' && event.outletId !== filter.scope) continue;
+			if (count >= offset && entries.length < pageSize)
+				entries.push({
+					...event,
+					id: [game.id, day, event.outletId, event.kind].join(':'),
+					day,
+					commandId,
+					operationId:
+						event.cashLossCents || event.stockLoss
+							? commandId + ':' + String(eventOrdinalBase + index + 1)
+							: null,
 				});
 			count++;
 		}

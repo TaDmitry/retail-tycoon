@@ -38,7 +38,7 @@ async function fixture(page: Page, mode: 'account' | 'guest', baseURL: string | 
 	if (!baseURL) throw Error('Missing base URL');
 	const entries: Entry[] = [];
 	const guest = mode === 'guest';
-	let game = createGame(randomUUID(), seed);
+	let game = createGame(randomUUID(), seed, 2);
 	const url = '/en?game=' + mode;
 	const api = '/api/v1/game';
 	const headers = { origin: baseURL };
@@ -69,7 +69,7 @@ async function fixture(page: Page, mode: 'account' | 'guest', baseURL: string | 
 		game = ((await creation.json()) as { game: Game }).game;
 		// The finance assertions require profit from the first day. Seed the new save before any command.
 		expect(game.revision).toBe(1);
-		game = { ...game, seed };
+		game = createGame(game.id, seed, 2);
 		await updateAccountFixture(game, snapshot(game));
 	}
 	async function post(intent: Intent, outletId: number | null) {
@@ -209,7 +209,11 @@ for (const mode of ['guest', 'account'] as const) {
 			expect(upgraded.outlets[0].stock.slice(0, 14)).toEqual(previous.outlets[0].stock);
 			expect(upgraded.reports).toEqual(previous.reports);
 			await button(page, 'Inventory').click();
-			await expect(page.getByRole('heading', { name: 'Eggs', exact: true })).toBeVisible();
+			await expect(
+				page
+					.getByRole('table', { name: 'Inventory' })
+					.getByRole('rowheader', { name: 'Eggs', exact: true })
+			).toBeVisible();
 			await button(page, 'Next day').press('Enter');
 			await expect(page.getByRole('combobox', { name: 'Report scope' })).toBeVisible();
 
@@ -273,7 +277,7 @@ for (const mode of ['guest', 'account'] as const) {
 			await fits(page);
 			await page.goto('/ru?game=' + mode);
 			await button(page, 'Развитие').press('Enter');
-			await expect(page.getByText('Торговая сеть', { exact: true })).toBeVisible();
+			await expect(page.getByText('Стадия бизнеса · Торговая сеть', { exact: true })).toBeVisible();
 			await fits(page);
 		}
 	);
@@ -361,8 +365,11 @@ for (const mode of ['guest', 'account'] as const) {
 			await page.getByRole('combobox', { name: 'Operation type', exact: true }).selectOption('all');
 			await button(page, 'Apply filters').click();
 			await expect(
-				page.locator('summary').filter({ hasText: 'Personal withdrawal · -$0.01' })
-			).toBeVisible();
+				page
+					.locator('summary')
+					.filter({ hasText: 'Personal withdrawal' })
+					.locator('xpath=ancestor::tr[1]')
+			).toContainText('-$0.01');
 			await expect(
 				page.locator('summary').filter({ hasText: 'Day 30 · Rent payment' })
 			).toHaveCount(0);
@@ -499,7 +506,7 @@ for (const mode of ['guest', 'account'] as const) {
 			await button(page, 'View purchase').press('Enter');
 			const purchase = entries.filter({ hasText: 'Stock purchase · Automation · Bread' });
 			await expect(purchase).toBeFocused();
-			await expect(purchase).toContainText('-$100.00');
+			await expect(purchase.locator('xpath=ancestor::tr[1]')).toContainText('-$100.00');
 			await expect(page.getByText('2:bread', { exact: true })).toBeVisible();
 			await expect(page.getByRole('searchbox')).toHaveValue(/:-39$/u);
 			await fits(page);
@@ -618,7 +625,7 @@ for (const mode of ['guest', 'account'] as const) {
 				.locator('summary')
 				.filter({ hasText: 'Stock purchase · Automation · Bread' });
 			await expect(transaction).toBeFocused();
-			await expect(transaction).toContainText('-$38.00');
+			await expect(transaction.locator('xpath=ancestor::tr[1]')).toContainText('-$38.00');
 			const operationId = await page.getByRole('searchbox').inputValue();
 			expect(operationId).toMatch(/:-40$/u);
 
@@ -653,7 +660,7 @@ for (const mode of ['guest', 'account'] as const) {
 			await button(page, 'Execution history').press('Enter');
 			await receipt.press('Enter');
 			await button(page, 'View purchase').press('Enter');
-			await expect(transaction).toContainText('-$38.00');
+			await expect(transaction.locator('xpath=ancestor::tr[1]')).toContainText('-$38.00');
 			await expect(page.getByRole('searchbox')).toHaveValue(operationId);
 			await fits(page);
 
@@ -741,6 +748,7 @@ for (const mode of ['guest', 'account'] as const) {
 				adaptFromRevision,
 				forecasts,
 				economyVersion,
+				marketingCents,
 				campaign,
 				freePlay,
 				opening: previous,

@@ -12,6 +12,8 @@ import {
 	type Effect,
 	encodeGuest,
 	type Entry,
+	type EventFilter,
+	type EventView,
 	execute,
 	type Failure,
 	failures,
@@ -25,6 +27,7 @@ import {
 	isGame,
 	localAdaptation,
 	localAutomation,
+	localEvents,
 	localFinance,
 	localSupplies,
 	matches,
@@ -57,6 +60,8 @@ export function readGuest(): GuestSlot {
 			game !== null &&
 			'format' in game &&
 			game.format !== FORMAT &&
+			game.format !== 8 &&
+			game.format !== 7 &&
 			game.format !== 6 &&
 			game.format !== 5 &&
 			game.format !== 4 &&
@@ -279,10 +284,10 @@ async function playAccountAdvance(
 }
 
 async function readView<View extends { version: string }>(
-	path: 'finance' | 'automation' | 'adaptation' | 'supplies',
+	path: 'finance' | 'automation' | 'adaptation' | 'supplies' | 'events',
 	mode: 'guest' | 'account',
 	game: Game,
-	filter: FinanceFilter | AutomationFilter | AdaptationFilter | SupplyFilter,
+	filter: FinanceFilter | AutomationFilter | AdaptationFilter | SupplyFilter | EventFilter,
 	signal: AbortSignal,
 	project: (saved: NonNullable<ReturnType<typeof inspectGuest>>) => View
 ): Promise<View> {
@@ -348,5 +353,16 @@ export function readSupplies(
 ): Promise<SupplyView> {
 	return readView('supplies', mode, game, filter, signal, (saved) =>
 		localSupplies(saved.game, saved.commands, saved.audit, filter)
+	);
+}
+
+export function readEvents(
+	mode: 'guest' | 'account',
+	game: Game,
+	filter: EventFilter,
+	signal: AbortSignal
+): Promise<EventView> {
+	return readView('events', mode, game, filter, signal, (saved) =>
+		localEvents(saved.game, saved.commands, saved.audit, filter)
 	);
 }

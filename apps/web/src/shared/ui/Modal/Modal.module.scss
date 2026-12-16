@@ -16,7 +16,7 @@
 
 .contentWrapper {
 	position: relative;
-	transform: scale(0.9);
+	transform: scale(0.985);
 
 	overflow: auto;
 	overscroll-behavior: contain;
@@ -29,13 +29,15 @@
 	max-inline-size: 100%;
 	height: fit-content;
 	max-block-size: 100%;
-	border-radius: 12px;
+	border: 1px solid var(--color-border);
+	border-block-start: 0.25rem solid var(--retail-gold);
+	border-radius: var(--radius-md);
 
 	opacity: 0;
 
 	transition:
-		transform 0.3s ease,
-		opacity 0.3s ease;
+		transform 180ms var(--retail-lift-ease),
+		opacity 180ms var(--retail-lift-ease);
 
 	@include floating-surface;
 
@@ -45,17 +47,17 @@
 	}
 
 	&.closing {
-		transform: scale(0.9);
+		transform: scale(0.985);
 		opacity: 0;
 	}
 }
 
 .withBackground {
-	background-color: rgb(from var(--color-black) r g b / 0%);
-	transition: background-color 0.3s ease;
+	background-color: rgb(from var(--retail-ink) r g b / 0%);
+	transition: background-color 180ms var(--retail-lift-ease);
 
 	&.bgVisible {
-		background-color: rgb(from var(--color-black) r g b / 80%);
+		background-color: rgb(from var(--retail-ink) r g b / 72%);
 	}
 }
 

@@ -14,7 +14,7 @@ import { createBulk, readBulk, runBulk } from './index';
 const id = '00000000-0000-4000-8000-000000000009';
 const seed = '00000000-0000-4000-8000-000000000001';
 const guestKey = 'retail.guest';
-const create = () => createGame(id, seed);
+const create = () => createGame(id, seed, 2);
 
 function requestAction(opts?: RequestInit): AdvanceCommand {
 	if (typeof opts?.body !== 'string') throw Error('Missing serialized command');

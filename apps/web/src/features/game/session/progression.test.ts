@@ -24,7 +24,7 @@ import {
 import { expect, it } from 'vitest';
 
 const seed = '00000000-0000-4000-8000-000000000001';
-const start = () => createGame(crypto.randomUUID(), seed);
+const start = () => createGame(crypto.randomUUID(), seed, 2);
 const bread = (quantity: number) => ({ productId: 'bread', quantity, unitCents: 100 });
 
 function command(game: Game, intent: Intent, outletId: number | null): Command {
@@ -191,6 +191,7 @@ it('earns both transitions from real trades and continues an intact V4 journal',
 		forecasts,
 		forecastBasis,
 		economyVersion,
+		marketingCents,
 		freePlay,
 		campaign,
 		...old

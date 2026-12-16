@@ -187,7 +187,8 @@ export function decodeLegacyGame(value: unknown, verify = true): Game | null {
 			(report) =>
 				report.outlets !== undefined ||
 				report.automation !== undefined ||
-				report.supplierSpendCents !== undefined
+				report.supplierSpendCents !== undefined ||
+				report.environment !== undefined
 		)
 	)
 		return null;

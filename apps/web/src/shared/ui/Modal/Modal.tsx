@@ -6,7 +6,7 @@ import { type ReactNode, useCallback, useEffect, useReducer, useRef } from 'reac
 import { useModalAccessibility } from './hooks/useModalAccessibility';
 import styles from './Modal.module.scss';
 
-const CLOSE_ANIMATION_DURATION_MS = 300;
+const CLOSE_ANIMATION_DURATION_MS = 180;
 
 type ModalAccessibleNameProps =
 	| { 'aria-label': string; 'aria-labelledby'?: never }

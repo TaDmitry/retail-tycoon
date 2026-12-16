@@ -1,0 +1,32 @@
+.art {
+	display: block;
+	inline-size: 100%;
+	block-size: auto;
+	background: var(--retail-ink);
+}
+
+.compact {
+	max-block-size: 8.5rem;
+	object-fit: cover;
+}
+
+.customer,
+.arrival {
+	animation: arrive 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@keyframes arrive {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.customer,
+	.arrival {
+		animation: none;
+	}
+}

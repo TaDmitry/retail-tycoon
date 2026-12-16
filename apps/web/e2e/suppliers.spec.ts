@@ -120,7 +120,7 @@ for (const mode of ['guest', 'account'] as const) {
 				.locator('summary')
 				.filter({ hasText: 'Day 4 · Stock purchase · Supplier · Bread' });
 			await expect(receipt).toBeVisible();
-			await expect(receipt).toContainText('-$67.50');
+			await expect(receipt.locator('xpath=ancestor::tr[1]')).toContainText('-$67.50');
 			await expect(figure(receipt.locator('..'), 'Source')).toHaveText('Supplier');
 			await expect(figure(receipt.locator('..'), 'Change in inventory value')).toHaveText('$67.50');
 

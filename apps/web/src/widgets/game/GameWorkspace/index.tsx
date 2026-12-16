@@ -20,16 +20,18 @@ import {
 	readGuest,
 } from '@/features/game/session';
 import type en from '@/shared/messages/en';
-import { Button, LinkButton, Progress } from '@/shared/ui';
+import { Button, Icon, LinkButton, Progress } from '@/shared/ui';
 
 import { Automation } from './Automation';
 import { BulkAdvance } from './BulkAdvance';
 import { CampaignSummary } from './CampaignSummary';
 import { Journal, Kiosk } from './Day';
+import { EventJournal } from './Events';
 import { Finance } from './Finance';
 import { FirstDayGuide, readGuidePreference, saveGuidePreference } from './FirstDayGuide';
 import styles from './GameWorkspace.module.scss';
 import { Inventory } from './Inventory';
+import { Marketing } from './Marketing';
 import { moneyFormatter } from './money';
 import { Progression } from './Progression';
 import { type Controls, Purchases } from './Trade';
@@ -48,8 +50,16 @@ export function GameWorkspace({
 	locale: string;
 }) {
 	const [section, setSection] = useState<
-		'overview' | 'inventory' | 'purchases' | 'journal' | 'finances' | 'progression' | 'automation'
+		| 'overview'
+		| 'inventory'
+		| 'purchases'
+		| 'journal'
+		| 'finances'
+		| 'progression'
+		| 'automation'
+		| 'marketing'
 	>('overview');
+	const [eventsOpen, setEventsOpen] = useState(false);
 	const [selectedDay, setSelectedDay] = useState<number>();
 	const [guideHidden, setGuideHidden] = useState(readGuidePreference);
 	const [priceVisited, setPriceVisited] = useState<string>();
@@ -101,7 +111,7 @@ export function GameWorkspace({
 		if (!heading) return;
 		focusPanel.current = null;
 		document.getElementById(heading)?.focus();
-	}, [section, selectedDay]);
+	}, [section, selectedDay, eventsOpen]);
 	const nextRentDay = game && outlet ? campaignRentDay(game, outlet.rent) : null;
 	const labels = copy.game;
 	const money = moneyFormatter(locale);
@@ -122,7 +132,7 @@ export function GameWorkspace({
 		feedback: error ? (
 			<div role='alert'>
 				{labels[error]}{' '}
-				{['network', 'changed', 'quote', 'reuse'].includes(error) && (
+				{['network', 'changed', 'quote', 'reuse', 'campaignChanged'].includes(error) && (
 					<Button
 						text={labels.reload}
 						onClick={() => {
@@ -191,6 +201,7 @@ export function GameWorkspace({
 	const firstDay = game?.reports.length === 0;
 	function viewPurchase(filter: FinanceFilter) {
 		controls.clear();
+		focusPanel.current = 'finance-title';
 		setLinkedPurchase(filter);
 		setSection('finances');
 	}
@@ -206,19 +217,35 @@ export function GameWorkspace({
 		setGuideHidden(!visible);
 		saveGuidePreference(!visible);
 	}
+	function openEvents() {
+		controls.clear();
+		focusPanel.current = 'event-journal-title';
+		setEventsOpen(true);
+		setSection('journal');
+	}
+	function openDay(day?: number) {
+		focusPanel.current = 'day-report-title';
+		setSelectedDay(day);
+		setEventsOpen(false);
+		setSection('journal');
+	}
 	function closeDay() {
 		if (!game) return;
 		controls.submit({ kind: 'advance', day: game.day }, () => {
 			if (firstDay) showGuide(false);
-			focusPanel.current = 'day-report-title';
-			setSelectedDay(game.day);
-			setSection('journal');
+			openDay(game.day);
 		});
 	}
 	return (
 		<div className={styles.shell}>
 			<header className={styles.header}>
-				{intro}
+				<div className={styles.gameBrand}>
+					<span aria-hidden='true'>RT</span>
+					<div>
+						<small>{labels.world.board}</small>
+						{intro}
+					</div>
+				</div>
 				<nav
 					aria-label={copy.navigation}
 					className={styles.navigation}
@@ -255,7 +282,17 @@ export function GameWorkspace({
 								<strong>{game.status === 'bankrupt' ? labels.bankrupt : labels.finished}</strong>
 							) : (
 								<Button
-									className={clsx(styles.primary, guideDestination === 'day' && styles.guideTarget)}
+									className={clsx(
+										styles.primary,
+										styles.dayAction,
+										guideDestination === 'day' && styles.guideTarget
+									)}
+									icon={
+										<Icon
+											icon='FlashOutline'
+											decorative
+										/>
+									}
 									disabled={controls.busy}
 									text={busy && lastAction === 'advance' ? labels.running : labels.nextDay}
 									onClick={closeDay}
@@ -317,12 +354,7 @@ export function GameWorkspace({
 									if (!signal.aborted) setBusy(false);
 								}
 							}}
-							viewDays={(day) => {
-								controls.clear();
-								focusPanel.current = 'day-report-title';
-								setSelectedDay(day);
-								setSection('journal');
-							}}
+							viewDays={openDay}
 						/>
 						<CampaignSummary
 							key={game.id}
@@ -364,7 +396,7 @@ export function GameWorkspace({
 						)}
 						<nav
 							aria-label={labels.sections}
-							className={styles.navigation}
+							className={clsx(styles.navigation, styles.rail)}
 						>
 							{(
 								[
@@ -375,17 +407,12 @@ export function GameWorkspace({
 									'finances',
 									'progression',
 									'automation',
+									'marketing',
 								] as const
 							).map((item) => (
 								<Button
 									key={item}
-									className={
-										item === 'automation'
-											? styles.automationTab
-											: item === guideDestination
-												? styles.guideTarget
-												: undefined
-									}
+									className={item === guideDestination ? styles.guideTarget : undefined}
 									text={labels[item]}
 									disabled={busy}
 									aria-pressed={section === item}
@@ -393,167 +420,214 @@ export function GameWorkspace({
 										controls.clear();
 										if (item === 'inventory') setPriceVisited(game.id);
 										setSection(item);
+										setEventsOpen(false);
 										setSelectedDay(undefined);
 										setLinkedPurchase(undefined);
 									}}
 								/>
 							))}
 						</nav>
-						{success && (
-							<strong role='status'>
-								{success === 'reset-adaptation'
-									? labels.adapt.resetDone
-									: success === 'continue-free-play'
-										? labels.ending.started
-										: success === 'supply-contract'
-											? labels.supply.created
-											: success === 'cancel-supply'
-												? labels.supply.cancelled
-												: labels[success]}
-							</strong>
-						)}
-						{section === 'automation' ? (
-							<Automation
-								game={game}
-								outlet={outlet}
-								mode={mode}
-								locale={locale}
-								copy={labels}
-								controls={{
-									...controls,
-									feedback:
-										lastAction === 'rule' || lastAction === 'reset-adaptation'
-											? controls.feedback
-											: null,
-								}}
-								viewPurchase={viewPurchase}
-							/>
-						) : section === 'progression' ? (
-							<Progression
-								game={game}
-								copy={labels}
-								locale={locale}
-								controls={controls}
-							/>
-						) : section === 'finances' ? (
-							<Finance
-								key={linkedPurchase?.query}
-								initialFilter={linkedPurchase}
-								game={game}
-								mode={mode}
-								locale={locale}
-								copy={labels}
-								controls={controls}
-							/>
-						) : section === 'journal' ? (
-							<Journal
-								game={game}
-								copy={labels}
-								locale={locale}
-								selected={selectedDay}
-								select={setSelectedDay}
-							/>
-						) : section === 'purchases' ? (
-							<Purchases
-								mode={mode}
-								viewPurchase={viewPurchase}
-								key={outlet.id}
-								outlet={outlet}
-								game={game}
-								copy={labels}
-								locale={locale}
-								controls={controls}
-							/>
-						) : section === 'inventory' ? (
-							<Inventory
-								controls={controls}
-								key={outlet.id}
-								outlet={outlet}
-								copy={labels}
-								locale={locale}
-							/>
-						) : (
-							<>
-								<Kiosk
+						<div className={styles.panel}>
+							{success && (
+								<strong role='status'>
+									{success === 'reset-adaptation'
+										? labels.adapt.resetDone
+										: success === 'continue-free-play'
+											? labels.ending.started
+											: success === 'supply-contract'
+												? labels.supply.created
+												: success === 'cancel-supply'
+													? labels.supply.cancelled
+													: labels[success]}
+								</strong>
+							)}
+							{section === 'automation' ? (
+								<Automation
+									game={game}
+									outlet={outlet}
+									mode={mode}
+									locale={locale}
+									copy={labels}
+									controls={{
+										...controls,
+										feedback:
+											lastAction === 'rule' || lastAction === 'reset-adaptation'
+												? controls.feedback
+												: null,
+									}}
+									viewPurchase={viewPurchase}
+								/>
+							) : section === 'progression' ? (
+								<Progression
+									game={game}
+									copy={labels}
+									locale={locale}
+									controls={controls}
+								/>
+							) : section === 'finances' ? (
+								<Finance
+									key={linkedPurchase?.query}
+									initialFilter={linkedPurchase}
+									game={game}
+									mode={mode}
+									locale={locale}
+									copy={labels}
+									controls={controls}
+								/>
+							) : section === 'journal' ? (
+								<div className={styles.panelFlow}>
+									<nav
+										aria-label={labels.events.views}
+										className={styles.filters}
+									>
+										<Button
+											text={labels.events.report}
+											aria-pressed={!eventsOpen}
+											onClick={() => {
+												setEventsOpen(false);
+											}}
+										/>
+										<Button
+											text={labels.events.subview}
+											aria-pressed={eventsOpen}
+											onClick={openEvents}
+										/>
+									</nav>
+									{eventsOpen ? (
+										<EventJournal
+											copy={labels}
+											locale={locale}
+											mode={mode}
+											game={game}
+											viewPurchase={viewPurchase}
+										/>
+									) : (
+										<Journal
+											game={game}
+											copy={labels}
+											locale={locale}
+											selected={selectedDay}
+											select={setSelectedDay}
+											openEvents={openEvents}
+										/>
+									)}
+								</div>
+							) : section === 'marketing' ? (
+								<Marketing
+									key={outlet.id}
+									game={game}
+									outlet={outlet}
+									controls={controls}
+									locale={locale}
+									copy={labels}
+									viewPurchase={viewPurchase}
+								/>
+							) : section === 'purchases' ? (
+								<Purchases
+									mode={mode}
+									viewPurchase={viewPurchase}
+									key={outlet.id}
 									outlet={outlet}
 									game={game}
 									copy={labels}
-
 									locale={locale}
-									guide={
-										<FirstDayGuide
-											game={game}
-											outlet={outlet}
-											copy={labels}
-											visitedPrice={priceVisited === game.id}
-											disabled={busy || bulkNeedsReload}
-											hidden={guideHidden}
-											show={() => {
-												showGuide(true);
-											}}
-											hide={() => {
-												showGuide(false);
-											}}
-											act={(step) => {
-												if (step === 'day') {
-													closeDay();
-													return;
-												}
-												controls.clear();
-												if (step === 'stock') {
-													focusPanel.current = 'purchase-title';
-													setSection('purchases');
-												} else if (step === 'price') {
-													focusPanel.current = 'inventory-heading';
-													setPriceVisited(game.id);
-													setSection('inventory');
-												} else {
-													focusPanel.current = 'day-report-title';
-													setSelectedDay(undefined);
-													setSection('journal');
-												}
-											}}
-										/>
-									}
+									controls={controls}
 								/>
-								{game.status === 'active' && !game.freePlay && (
-									<p>
-										<strong>
-											{labels.ending.target} · {money(gameEconomy(game).targetCapitalCents)}
-										</strong>{' '}
-										{labels.ending.targetHint}
-									</p>
-								)}
-								<dl className={styles.metrics}>
-									<div>
-										<dt>{labels.personal}</dt>
-										<dd>{money(game.personalCents)}</dd>
-									</div>
-									<div>
-										<dt>{labels.stage}</dt>
-										<dd>{labels[game.stage]}</dd>
-									</div>
-									<div>
-										<dt>{labels.outlet}</dt>
-										<dd>
-											{labels[outlet.type]} · {labels[outlet.tenure]}
-										</dd>
-									</div>
-									<div>
-										<dt>{labels.finance.nextRent}</dt>
-										<dd>
-											{nextRentDay === null
-												? labels.finance.noPayment
-												: money(outlet.rent.amountCents) +
-													' · ' +
-													labels.day +
-													' ' +
-													String(nextRentDay)}
-										</dd>
-									</div>
-								</dl>
-							</>
-						)}
+							) : section === 'inventory' ? (
+								<Inventory
+									controls={controls}
+									key={outlet.id}
+									outlet={outlet}
+									copy={labels}
+									locale={locale}
+								/>
+							) : (
+								<>
+									<Kiosk
+										openReport={(day) => {
+											controls.clear();
+											openDay(day);
+										}}
+										openEvents={openEvents}
+										outlet={outlet}
+										game={game}
+										copy={labels}
+
+										locale={locale}
+										guide={
+											<FirstDayGuide
+												game={game}
+												outlet={outlet}
+												copy={labels}
+												visitedPrice={priceVisited === game.id}
+												disabled={busy || bulkNeedsReload}
+												hidden={guideHidden}
+												show={() => {
+													showGuide(true);
+												}}
+												hide={() => {
+													showGuide(false);
+												}}
+												act={(step) => {
+													if (step === 'day') {
+														closeDay();
+														return;
+													}
+													controls.clear();
+													if (step === 'stock') {
+														focusPanel.current = 'purchase-title';
+														setSection('purchases');
+													} else if (step === 'price') {
+														focusPanel.current = 'inventory-heading';
+														setPriceVisited(game.id);
+														setSection('inventory');
+													} else {
+														openDay();
+													}
+												}}
+											/>
+										}
+									/>
+									{game.status === 'active' && !game.freePlay && (
+										<p>
+											<strong>
+												{labels.ending.target} · {money(gameEconomy(game).targetCapitalCents)}
+											</strong>{' '}
+											{labels.ending.targetHint}
+										</p>
+									)}
+									<dl className={styles.metrics}>
+										<div>
+											<dt>{labels.personal}</dt>
+											<dd>{money(game.personalCents)}</dd>
+										</div>
+										<div>
+											<dt>{labels.stage}</dt>
+											<dd>{labels[game.stage]}</dd>
+										</div>
+										<div>
+											<dt>{labels.outlet}</dt>
+											<dd>
+												{labels[outlet.type]} ·{' '}
+												{outlet.type === 'kiosk' ? labels[outlet.tenure] : labels.rentedStore}
+											</dd>
+										</div>
+										<div>
+											<dt>{labels.finance.nextRent}</dt>
+											<dd>
+												{nextRentDay === null
+													? labels.finance.noPayment
+													: money(outlet.rent.amountCents) +
+														' · ' +
+														labels.day +
+														' ' +
+														String(nextRentDay)}
+											</dd>
+										</div>
+									</dl>
+								</>
+							)}
+						</div>
 						{mode === 'guest' && <p className={styles.status}>{labels.warning}</p>}
 					</>
 				) : game === undefined ? (

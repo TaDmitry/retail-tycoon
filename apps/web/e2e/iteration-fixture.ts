@@ -71,7 +71,8 @@ export async function iterationFixture(
 	page: Page,
 	mode: 'guest' | 'account',
 	baseURL: string | undefined,
-	day = 1
+	day = 1,
+	options: { economyVersion?: Game['economyVersion']; seed?: string } = {}
 ) {
 	if (!baseURL) throw Error('Missing base URL');
 	let id: string = randomUUID();
@@ -94,7 +95,7 @@ export async function iterationFixture(
 		assert.equal(newGame.status(), 201);
 		id = ((await newGame.json()) as { game: Game }).game.id;
 	}
-	let game = createGame(id, seed);
+	let game = createGame(id, options.seed ?? seed, options.economyVersion ?? 2);
 	const entries: Entry[] = [];
 	const history: JournalCommand[] = [];
 	while (game.day < day) {

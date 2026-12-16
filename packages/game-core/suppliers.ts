@@ -64,8 +64,9 @@ export interface SupplierQuote {
 export interface SupplyContract extends SupplierQuote {
 	contractId: string;
 	nextDay: number;
+	delayedFromDay?: number;
 }
-export const deliveryReasons = ['purchased', 'capacity', 'funds', 'reserve'] as const;
+export const deliveryReasons = ['purchased', 'capacity', 'funds', 'reserve', 'delay'] as const;
 export type DeliveryReason = (typeof deliveryReasons)[number];
 export interface SupplyDelivery extends SupplyContract {
 	dueDay: number;
@@ -158,13 +159,19 @@ export function cancelSupply(game: Game, outletId: number, productId: string) {
 	};
 }
 
-export function supplyDeliveries(initial: Game) {
+export function supplyDeliveries(initial: Game, delayed: ReadonlySet<string> = new Set()) {
 	let game = initial;
 	const deliveries: SupplyDelivery[] = [];
 	const contracts = [...(initial.contracts ?? [])].sort(order);
 	for (const [index, contract] of contracts.entries()) {
 		if (contract.nextDay < game.day) throw new RangeError('A scheduled delivery was not recorded');
 		if (contract.nextDay !== game.day) continue;
+		if (delayed.has(contract.contractId) && contract.delayedFromDay === undefined) {
+			const next = { ...contract, delayedFromDay: contract.nextDay, nextDay: contract.nextDay + 1 };
+			deliveries.push({ ...next, dueDay: contract.nextDay, reason: 'delay' });
+			contracts[index] = next;
+			continue;
+		}
 		const outlet = game.outlets.find((row) => row.id === contract.outletId);
 		if (!outlet) throw new RangeError('Supply outlet disappeared');
 		const { unitCents, productId, quantity } = contract;
@@ -179,7 +186,11 @@ export function supplyDeliveries(initial: Game) {
 			game = bought.game;
 			reason = 'purchased';
 		}
-		const next = { ...contract, nextDay: contract.nextDay + contract.intervalDays };
+		const { delayedFromDay, ...terms } = contract;
+		const next = {
+			...terms,
+			nextDay: (delayedFromDay ?? contract.nextDay) + contract.intervalDays,
+		};
 		deliveries.push({ ...next, dueDay: contract.nextDay, reason });
 		contracts[index] = next;
 	}
@@ -201,7 +212,12 @@ export function validContracts(value: unknown, game: Game): value is SupplyContr
 			!isNatural(row.quantity) ||
 			!isNatural(row.nextDay) ||
 			row.nextDay < game.day ||
-			row.nextDay > maxGameDay + 14
+			row.nextDay > maxGameDay + 14 ||
+			(Object.hasOwn(row, 'delayedFromDay') &&
+				(!isNatural(row.delayedFromDay) ||
+					!row.delayedFromDay ||
+					row.delayedFromDay > game.day ||
+					row.nextDay !== row.delayedFromDay + 1))
 		)
 			return false;
 		const details = quoteSupply(game, row.outletId, row.productId, row.quantity);
@@ -211,7 +227,12 @@ export function validContracts(value: unknown, game: Game): value is SupplyContr
 		if (
 			ids.has(contractId) ||
 			pairs.has(pair) ||
-			!matches(row, { ...details.quote, contractId, nextDay: row.nextDay })
+			!matches(row, {
+				...details.quote,
+				contractId,
+				nextDay: row.nextDay,
+				...(row.delayedFromDay === undefined ? {} : { delayedFromDay: row.delayedFromDay }),
+			})
 		)
 			return false;
 		ids.add(contractId);

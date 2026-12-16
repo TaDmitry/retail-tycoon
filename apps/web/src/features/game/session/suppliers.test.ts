@@ -28,7 +28,7 @@ import { expect, it } from 'vitest';
 
 const seed = '00000000-0000-4000-8000-000000000001';
 const id = '20000000-0000-4000-8000-000000000012';
-const fresh = () => createGame(id, seed);
+const fresh = () => createGame(id, seed, 2);
 const sign: Intent = { kind: 'supply-contract', productId: 'bread', quantity: 75 };
 const uuid = (revision: number) => '10000000-0000-4000-8000-' + String(revision).padStart(12, '0');
 function command(game: Game, action: Intent, outletId: number | null = 1): Command {

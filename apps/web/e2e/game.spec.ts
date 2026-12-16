@@ -25,20 +25,26 @@ test('guest resumes the same run, cancels reset and retains the save on quota fa
 	await expect(day(page)).toBeVisible();
 	await expect(page.getByText('$10,000.00')).toBeVisible();
 	await expect(page.getByText('$0.00')).toBeVisible();
-	await expect(page.getByText('Rented kiosk')).toBeVisible();
+	await expect(page.getByText('Kiosk · Rented kiosk', { exact: true })).toBeVisible();
 	await button(page, 'Inventory').click();
 	const inventory = page.getByRole('region', { name: 'Inventory' });
-	await expect(inventory.getByRole('listitem')).toHaveCount(14);
+	await expect(
+		inventory.getByRole('table', { name: 'Inventory' }).getByRole('rowheader')
+	).toHaveCount(14);
 	await expect(inventory.getByText('Capacity used 0 / 500')).toBeVisible();
 	const search = inventory.getByRole('textbox', { name: 'Search products' });
 	await search.fill('MILK');
-	await expect(inventory.getByRole('heading', { name: 'Milk' })).toBeVisible();
-	await expect(inventory.getByRole('listitem')).toHaveCount(1);
+	await expect(inventory.getByRole('rowheader', { name: 'Milk', exact: true })).toBeVisible();
+	await expect(
+		inventory.getByRole('table', { name: 'Inventory' }).getByRole('rowheader')
+	).toHaveCount(1);
 	await inventory.getByRole('combobox', { name: 'Availability' }).selectOption('in');
 	await expect(inventory.getByRole('status')).toHaveText('No products match these filters.');
 	await button(page, 'Reset filters').click();
 	await inventory.getByRole('combobox', { name: 'Category' }).selectOption('dairy');
-	await expect(inventory.getByRole('listitem')).toHaveCount(2);
+	await expect(
+		inventory.getByRole('table', { name: 'Inventory' }).getByRole('rowheader')
+	).toHaveCount(2);
 	await expect(day(page)).toBeVisible();
 	const first = await stored(page);
 	expect(isGame(decodeGuest(JSON.parse(first ?? 'null'))?.game)).toBe(true);
@@ -51,12 +57,16 @@ test('guest resumes the same run, cancels reset and retains the save on quota fa
 	expect(await stored(page)).toBe(first);
 	await page.getByRole('link', { name: 'Русский' }).click();
 	await expect(page.getByText('День 1 из 365')).toBeVisible();
-	await expect(page.getByText('Арендованный ларёк')).toBeVisible();
+	await expect(page.getByText('Ларёк · Арендованный ларёк', { exact: true })).toBeVisible();
 	await button(page, 'Склад').click();
 	const russianInventory = page.getByRole('region', { name: 'Склад' });
 	await russianInventory.getByRole('textbox', { name: 'Поиск товаров' }).fill('ХЛЕБ');
-	await expect(russianInventory.getByRole('heading', { name: 'Хлеб', exact: true })).toBeVisible();
-	await expect(russianInventory.getByRole('listitem')).toHaveCount(1);
+	await expect(
+		russianInventory.getByRole('rowheader', { name: 'Хлеб', exact: true })
+	).toBeVisible();
+	await expect(
+		russianInventory.getByRole('table', { name: 'Склад' }).getByRole('rowheader')
+	).toHaveCount(1);
 	expect(
 		await page.evaluate(
 			() => document.documentElement.scrollWidth <= document.documentElement.clientWidth
@@ -132,7 +142,7 @@ test('checks the real account slot, retries a failed read and replaces only afte
 	await expect(day(page)).toBeVisible();
 	await expect(page.getByText('Account game')).toBeVisible();
 	await button(page, 'Inventory').click();
-	await expect(page.getByRole('region', { name: 'Inventory' }).getByRole('listitem')).toHaveCount(
+	await expect(page.getByRole('table', { name: 'Inventory' }).getByRole('rowheader')).toHaveCount(
 		14
 	);
 	await expect(day(page)).toBeVisible();
