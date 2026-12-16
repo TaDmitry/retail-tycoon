@@ -31,6 +31,11 @@ minimatch, css-what и KaTeX. В этих цепочках исправлени�
 runtime-пакетов проверены по установленным манифестам. Next.js, React, next-intl, clsx, Sass, Nest,
 Kysely и pg используют MIT.
 
+В разделе переиспользования выше описан исторический снимок Foundation, не перечень текущих версий.
+В RC Next.js, next-intl, Nest и Better Auth обновлены в Retail Tycoon, но TypeScript остаётся 6.0.3.
+Полный аудит уровня low не выявил прежние dev advisories. Точные изменения, ограничения и
+результаты: [RC-отчёт](../release/rc-hardening.md).
+
 ## Адаптация Auth (STAGE-02)
 
 | Область              | Что использовано в Retail Tycoon                                                                                                                                                                                                      |
