@@ -5,7 +5,14 @@ import {
 	validRuleMode,
 	validRules,
 } from './automation.ts';
-import { catalog } from './catalog.ts';
+import { finishedCampaign } from './campaign.ts';
+import {
+	economy,
+	type EconomyVersion,
+	gameEconomy,
+	legacyEconomyVersion,
+	maxGameDay,
+} from './economy.ts';
 import { availableBusiness, capital, safe, withdrawalLimit } from './finance.ts';
 import {
 	epochSummary,
@@ -18,11 +25,15 @@ import { develop, type Development } from './progression.ts';
 import { type Line, purchase, withStock } from './purchase.ts';
 import { type DayEffect, type Observation, settle, validNewReport } from './simulation.ts';
 import { type Game, record, type TradingOutlet, uuid } from './state.ts';
+import { cancelSupply, contractSupply, type SupplyContract, validContracts } from './suppliers.ts';
 
 export { freeSpace, type Line, lineCost, quote } from './purchase.ts';
-export const MAX_PRICE_CENTS = 100_000;
+export const MAX_PRICE_CENTS = economy(legacyEconomyVersion).maxRetailCents;
 export type Intent =
 	| RuleIntent
+	| { kind: 'continue-free-play' }
+	| { kind: 'supply-contract'; productId: string; quantity: number }
+	| { kind: 'cancel-supply'; productId: string }
 	| { kind: 'reset-adaptation' }
 	| { kind: 'advance'; day: number }
 	| { kind: 'buy'; lines: Line[] }
@@ -38,12 +49,15 @@ export type Command = Intent & {
 };
 export type Effect = (
 	| { kind: 'reset-adaptation'; forecastEpoch: ForecastEpoch }
+	| { kind: 'continue-free-play' }
+	| { kind: 'supply-contract'; contract: SupplyContract }
+	| { kind: 'cancel-supply'; contractId: string }
 	| DayEffect
 	| { kind: 'rule'; rule: AutomationRule }
 	| { kind: 'buy'; cashCents: number; stockCents: number; quantity: number }
 	| { kind: 'price'; previousCents: number }
 	| { kind: 'withdraw' | Development; amountCents: number; forecastEpoch?: ForecastEpoch }
-) & { adaptationStart?: ForecastStart };
+) & { adaptationStart?: ForecastStart; economyStart?: EconomyVersion };
 export const failures = [
 	'changed',
 	'reuse',
@@ -60,6 +74,10 @@ export const failures = [
 	'quote',
 	'priceError',
 	'ruleError',
+	'campaign',
+	'supplyExists',
+	'supplyMissing',
+	'supplyHorizon',
 	'overflow',
 	'finished',
 	'bankrupt',
@@ -80,11 +98,18 @@ export function isCommand(value: unknown): value is Command {
 		!isNatural(value.revision) ||
 		!value.revision ||
 		(value.outletId === null
-			? value.kind !== 'withdraw' && value.kind !== 'advance'
-			: value.kind === 'withdraw' || !isNatural(value.outletId) || !value.outletId)
+			? value.kind !== 'withdraw' && value.kind !== 'advance' && value.kind !== 'continue-free-play'
+			: value.kind === 'withdraw' ||
+				value.kind === 'continue-free-play' ||
+				!isNatural(value.outletId) ||
+				!value.outletId)
 	)
 		return false;
 	const size = Object.keys(value).length;
+	if (value.kind === 'continue-free-play') return size === 5;
+	if (value.kind === 'supply-contract')
+		return size === 7 && productKey(value.productId) && typeof value.quantity === 'number';
+	if (value.kind === 'cancel-supply') return size === 6 && productKey(value.productId);
 	if (value.kind === 'rule')
 		return (
 			(value.mode === undefined ? size === 11 : size === 13) &&
@@ -104,7 +129,7 @@ export function isCommand(value: unknown): value is Command {
 		return (
 			size === 6 &&
 			Array.isArray(value.lines) &&
-			value.lines.length <= catalog.length &&
+			value.lines.length <= Math.max(economy(1).catalog.length, economy(2).catalog.length) &&
 			value.lines.every(
 				(line: unknown) =>
 					record(line) &&
@@ -133,7 +158,7 @@ export function priceMetrics(row: Stock, cents: number) {
 	};
 }
 function price(game: Game, outlet: TradingOutlet, productId: string, retailCents: number): Outcome {
-	if (!isNatural(retailCents) || !retailCents || retailCents > MAX_PRICE_CENTS)
+	if (!isNatural(retailCents) || !retailCents || retailCents > gameEconomy(game).maxRetailCents)
 		return { error: 'priceError' };
 	const target = outlet.stock.find((row) => row.productId === productId);
 	if (!target) return { error: 'product' };
@@ -166,7 +191,8 @@ export function execute(
 ): Outcome {
 	if (game.id !== cmd.gameId || game.revision !== cmd.revision) return { error: 'changed' };
 	if (!isCommand(cmd)) return { error: 'changed' };
-	if (!validRules(game.rules, game.outlets, true)) return { error: 'inconsistent' };
+	if (!validRules(game.rules, game.outlets, true) || !validContracts(game.contracts, game))
+		return { error: 'inconsistent' };
 	if (
 		cmd.kind === 'advance' &&
 		cmd.outletId !== null &&
@@ -177,11 +203,28 @@ export function execute(
 	if (cmd.kind === 'withdraw' && game.revision < game.rentFromRevision)
 		return { error: 'withdrawLimit' };
 	if (game.status === 'bankrupt') return { error: 'bankrupt' };
-	if (game.status === 'complete') return { error: 'finished' };
+	if (game.status === 'complete' && cmd.kind !== 'continue-free-play') return { error: 'finished' };
 	if (cmd.kind === 'advance' && cmd.day !== game.day) return { error: 'changed' };
+	if (cmd.kind === 'advance' && game.day >= maxGameDay) return { error: 'overflow' };
 	try {
 		let result: Outcome;
 		switch (cmd.kind) {
+			case 'continue-free-play':
+				if (game.status !== 'complete' || !game.campaign || game.freePlay)
+					return { error: 'campaign' };
+				result = {
+					game: { ...game, day: game.day + 1, status: 'active', freePlay: true },
+					effect: { kind: cmd.kind },
+				};
+				break;
+			case 'supply-contract':
+				if (!outlet) return { error: 'product' };
+				result = contractSupply(game, cmd.commandId, outlet.id, cmd.productId, cmd.quantity);
+				break;
+			case 'cancel-supply':
+				if (!outlet) return { error: 'product' };
+				result = cancelSupply(game, outlet.id, cmd.productId);
+				break;
 			case 'advance':
 				result = settle(game, typeof historical === 'object' ? historical : undefined, quotes);
 				break;
@@ -227,7 +270,10 @@ export function execute(
 				break;
 		}
 		if ('error' in result) return result;
-		if (cmd.kind === 'advance' && !validNewReport(result.game.reports))
+		if (
+			cmd.kind === 'advance' &&
+			!validNewReport(result.game.reports, result.game.economyVersion, result.game.freePlay)
+		)
 			return { error: 'overflow' };
 		capital(
 			result.game.businessCents,
@@ -241,6 +287,9 @@ export function execute(
 			};
 		}
 		result.game.revision = safe(BigInt(game.revision) + 1n);
+		result.game.campaign ??= finishedCampaign(result.game);
+		if (game.revision === 1 && game.economyVersion !== legacyEconomyVersion)
+			result.effect.economyStart = game.economyVersion;
 		return result;
 	} catch (error) {
 		if (error instanceof RangeError) return { error: 'overflow' };

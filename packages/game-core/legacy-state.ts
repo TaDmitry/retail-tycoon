@@ -183,7 +183,12 @@ export function decodeLegacyGame(value: unknown, verify = true): Game | null {
 		value.day > start.campaignDays ||
 		(value.status !== 'active' && value.status !== 'complete' && value.status !== 'bankrupt') ||
 		!validReports(value.reports) ||
-		value.reports.some((report) => report.outlets !== undefined || report.automation !== undefined)
+		value.reports.some(
+			(report) =>
+				report.outlets !== undefined ||
+				report.automation !== undefined ||
+				report.supplierSpendCents !== undefined
+		)
 	)
 		return null;
 	const expected: Game = {

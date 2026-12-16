@@ -1,6 +1,6 @@
-import { catalog } from './catalog.ts';
+import { economy, type EconomyVersion, legacyEconomyVersion, maxGameDay } from './economy.ts';
 import { safe } from './finance.ts';
-import { isNatural, type Outlet, outletRules, type OutletType } from './inventory.ts';
+import { isNatural, type Outlet, type OutletType } from './inventory.ts';
 import type { DayEffect } from './simulation.ts';
 import type { Game } from './state.ts';
 import { record } from './validation.ts';
@@ -55,11 +55,16 @@ export interface ForecastDay {
 export type DemandSignal =
 	{ kind: 'observed'; demand: number } | { kind: 'closed' } | { kind: 'missing' };
 
-export function nextForecast(previousScaled: number, signal: DemandSignal) {
+export function nextForecast(
+	previousScaled: number,
+	signal: DemandSignal,
+	version: EconomyVersion = legacyEconomyVersion
+) {
 	if (!isNatural(previousScaled)) throw new RangeError('Invalid previous forecast');
 	if (signal.kind === 'closed' || signal.kind === 'missing') return previousScaled;
 	if (!isNatural(signal.demand)) throw new RangeError('Invalid potential demand');
-	return safe((4n * BigInt(previousScaled) + scale * BigInt(signal.demand) + 2n) / 5n);
+	const next = safe((4n * BigInt(previousScaled) + scale * BigInt(signal.demand) + 2n) / 5n);
+	return signal.demand === 0 && next <= economy(version).emaZeroCutoff ? 0 : next;
 }
 
 export function forecastOrder(forecastScaled: number, coverageDays: number, stock: number) {
@@ -73,7 +78,10 @@ export function validCoverage(value: unknown): value is number {
 	return isNatural(value) && value >= 1 && value <= coverageMax;
 }
 
-export function currentForecastBasis(): ForecastBasis {
+export function currentForecastBasis(
+	version: EconomyVersion = legacyEconomyVersion
+): ForecastBasis {
+	const { outlets: outletRules, catalog } = economy(version);
 	return {
 		kioskTraffic: outletRules.kiosk.traffic,
 		storeTraffic: outletRules.store.traffic,
@@ -81,7 +89,11 @@ export function currentForecastBasis(): ForecastBasis {
 	};
 }
 
-export function validForecastBasis(value: unknown): value is ForecastBasis {
+export function validForecastBasis(
+	value: unknown,
+	version: EconomyVersion = legacyEconomyVersion
+): value is ForecastBasis {
+	const { catalog } = economy(version);
 	return (
 		record(value) &&
 		Object.keys(value).length === 3 &&
@@ -157,7 +169,12 @@ export function renewForecasts(game: Game, outlet: Outlet) {
 	};
 }
 
-export function recordDemand(outlet: ForecastOutlet, day: number, lines: DayEffect['lines']) {
+export function recordDemand(
+	outlet: ForecastOutlet,
+	day: number,
+	lines: DayEffect['lines'],
+	version: EconomyVersion = legacyEconomyVersion
+) {
 	// Store demand and sales only in lines for history. Comparison evidence is the prior and
 	// returned EMA value, in the same product order as lines.
 	if (lines.length !== outlet.products.length) throw new RangeError('Missing demand lines');
@@ -167,7 +184,7 @@ export function recordDemand(outlet: ForecastOutlet, day: number, lines: DayEffe
 		if (line?.[0] !== previous.productId) throw new RangeError('Unexpected demand product');
 		const [, demand, sold] = line;
 		const previousScaled = previous.forecastScaled;
-		const forecastScaled = nextForecast(previousScaled, { kind: 'observed', demand });
+		const forecastScaled = nextForecast(previousScaled, { kind: 'observed', demand }, version);
 		updates.push([previousScaled, forecastScaled]);
 		return {
 			...previous,
@@ -192,7 +209,7 @@ function validLast(value: unknown): value is ForecastLast | null {
 			Object.keys(value).length === 4 &&
 			isNatural(value.day) &&
 			value.day > 0 &&
-			value.day <= 365 &&
+			value.day <= maxGameDay &&
 			isNatural(value.previousScaled) &&
 			isNatural(value.demand) &&
 			value.demand <= 1000 &&
@@ -240,7 +257,7 @@ export function validForecasts(
 					!isNatural(product.initialScaled) ||
 					!isNatural(product.forecastScaled) ||
 					!isNatural(product.count) ||
-					product.count > 365 ||
+					product.count > maxGameDay ||
 					!validLast(product.last)
 				)
 					return false;
@@ -253,10 +270,14 @@ export function validForecasts(
 						: product.count > 0 &&
 							product.last.day <= game.day &&
 							product.forecastScaled ===
-								nextForecast(product.last.previousScaled, {
-									kind: 'observed',
-									demand: product.last.demand,
-								}))
+								nextForecast(
+									product.last.previousScaled,
+									{
+										kind: 'observed',
+										demand: product.last.demand,
+									},
+									game.economyVersion
+								))
 				);
 			});
 		})

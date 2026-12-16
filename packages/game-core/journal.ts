@@ -5,6 +5,7 @@ import { type ForecastEpoch, initialForecast } from './forecast.ts';
 import type { Reconciliation, VerifiedCommand } from './history.ts';
 import { outletRules, type OutletType } from './inventory.ts';
 import { type Game, uuid, version } from './state.ts';
+import { type SupplierId, type SupplyDelivery, supplyOrdinalBase } from './suppliers.ts';
 
 export const operationNames = {
 	buy: { ru: 'Закупка товара', en: 'Stock purchase' },
@@ -57,7 +58,9 @@ export interface Operation extends Partial<Contribution> {
 	day: number;
 	outletId: number | null;
 	type: OperationType;
-	source?: 'automation';
+	source?: 'automation' | 'contract';
+	contractId?: string;
+	supplierId?: SupplierId;
 	ruleId?: string;
 	productId?: string;
 	quantity?: number;
@@ -175,6 +178,24 @@ export function operationRows({
 		})) ?? [{ report: result.report, lines: result.lines, id: outletId ?? 1 }];
 		let offset = 0;
 		const operations: Operation[] = [];
+		for (const [index, delivery] of (result.deliveries ?? []).entries()) {
+			if (delivery.reason !== 'purchased') continue;
+			const { supplierId, contractId, outletId, productId, quantity, unitCents, totalCents } =
+				delivery;
+			operations.push({
+				...row('buy', supplyOrdinalBase + index + 1, outletId),
+				source: 'contract',
+				supplierId,
+				contractId,
+				productId,
+				quantity,
+				unitCents,
+				inventoryQuantity: quantity,
+				inventoryCents: totalCents,
+				outflow: totalCents,
+				purchased: totalCents,
+			});
+		}
 		for (const [index, check] of (result.automation ?? []).entries()) {
 			if (check.reason !== 'purchased') continue;
 			const { outletId, ruleId, productId, quantity, unitCents, totalCents } = check;
@@ -492,6 +513,55 @@ export function localAdaptation(
 			}
 			const start = result.adaptationStart?.epochs.find((item) => item.outletId === outletId);
 			if (start) event('start', start);
+		}
+	}
+	return { version: version(game), audit, count, entries };
+}
+
+export interface SupplyFilter {
+	scope: 'all' | number;
+	result: 'all' | 'purchased' | 'skipped';
+	page: number;
+}
+export const defaultSupplyFilter: SupplyFilter = { scope: 'all', result: 'all', page: 1 };
+export interface SupplyEntry extends SupplyDelivery {
+	id: string;
+	commandId: string;
+	day: number;
+	operationId: string | null;
+}
+export interface SupplyView {
+	version: string;
+	audit: Reconciliation;
+	count: number;
+	entries: SupplyEntry[];
+}
+
+export function localSupplies(
+	game: Game,
+	commands: VerifiedCommand[],
+	audit: Reconciliation,
+	filter: SupplyFilter
+): SupplyView {
+	const offset = (filter.page - 1) * pageSize;
+	let count = 0;
+	const entries: SupplyEntry[] = [];
+	for (const { result, commandId, day } of commands.toReversed()) {
+		if (result.kind !== 'advance' || !result.deliveries) continue;
+		for (const [index, delivery] of result.deliveries.entries()) {
+			const purchased = delivery.reason === 'purchased';
+			if (filter.scope !== 'all' && delivery.outletId !== filter.scope) continue;
+			if (filter.result !== 'all' && filter.result !== (purchased ? 'purchased' : 'skipped'))
+				continue;
+			if (count >= offset && entries.length < pageSize)
+				entries.push({
+					...delivery,
+					id: [game.id, day, delivery.contractId].join(':'),
+					commandId,
+					day,
+					operationId: purchased ? commandId + ':' + String(supplyOrdinalBase + index + 1) : null,
+				});
+			count++;
 		}
 	}
 	return { version: version(game), audit, count, entries };
