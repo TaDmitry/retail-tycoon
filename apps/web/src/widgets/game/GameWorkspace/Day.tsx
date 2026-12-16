@@ -1,7 +1,9 @@
 import { catalog, type Game, type Report, type TradingOutlet } from '@retail-tycoon/game-core';
-import { useState } from 'react';
+import clsx from 'clsx';
+import { type ReactNode, useState } from 'react';
 
 import type en from '@/shared/messages/en';
+import { Button, Input, Progress } from '@/shared/ui';
 
 import { Figures } from './FinanceHistory';
 import styles from './GameWorkspace.module.scss';
@@ -12,12 +14,20 @@ interface Props {
 	copy: typeof en.home.game;
 	locale: string;
 }
-export function Kiosk({ game, outlet, copy, locale }: Props & { outlet: TradingOutlet }) {
+export function Kiosk({
+	game,
+	outlet,
+	copy,
+	locale,
+	guide,
+}: Props & { outlet: TradingOutlet; guide?: ReactNode }) {
 	const report = game.reports.at(-1);
 	const latest =
 		report?.outlets?.find((item) => item.outletId === outlet.id) ??
 		(!report?.outlets && outlet.id === 1 ? report : undefined);
 	const stock = outlet.stock;
+	const units = stock.reduce((sum, row) => sum + row.quantity, 0);
+	const inStock = stock.filter((row) => row.quantity > 0).length;
 	const lang = locale === 'ru' ? 'ru' : 'en';
 	const money = moneyFormatter(locale);
 	return (
@@ -25,7 +35,50 @@ export function Kiosk({ game, outlet, copy, locale }: Props & { outlet: TradingO
 			className={scene.overview}
 			aria-label={copy.overview}
 		>
-			<div className={scene.street}>
+			<div className={scene.summary}>
+				<span className={scene.outletLabel}>
+					{copy[outlet.type]} {outlet.id}
+				</span>
+				<h2>{latest ? copy.lastDay + ' · ' + String(latest.day) : copy.shop.floor}</h2>
+				<label className={scene.capacity}>
+					{copy.unitCount} · {units} / {outlet.capacity}
+					<Progress
+						value={units}
+						max={outlet.capacity}
+					/>
+				</label>
+				<p>
+					{copy.shelves} · {inStock} / {stock.length}
+				</p>
+				{latest ? (
+					<>
+						<dl className={scene.results}>
+							<div>
+								<dt>{copy.buyers}</dt>
+								<dd>
+									{latest.buyers} / {latest.visitors}
+								</dd>
+							</div>
+							<div>
+								<dt>{copy.sold}</dt>
+								<dd>{latest.sold}</dd>
+							</div>
+							<div>
+								<dt>{copy.grossCents}</dt>
+								<dd>{money(latest.grossCents)}</dd>
+							</div>
+						</dl>
+						{!guide && <p>{copy.shop.plan}</p>}
+					</>
+				) : (
+					<p>{units ? copy.shop.ready : copy.shop.empty}</p>
+				)}
+				{guide}
+			</div>
+			<div
+				className={scene.street}
+				aria-hidden='true'
+			>
 				<div
 					className={scene.shop}
 					data-store={outlet.type === 'store'}
@@ -48,7 +101,7 @@ export function Kiosk({ game, outlet, copy, locale }: Props & { outlet: TradingO
 						))}
 					</div>
 					<div className={scene.counter}>
-						{copy.shelves} · {stock.filter((row) => row.quantity > 0).length} / {stock.length}
+						{copy[outlet.type]} {outlet.id}
 					</div>
 				</div>
 				<div
@@ -63,29 +116,6 @@ export function Kiosk({ game, outlet, copy, locale }: Props & { outlet: TradingO
 					)}
 				</div>
 			</div>
-			<div className={scene.summary}>
-				<strong>
-					{copy.unitCount} · {stock.reduce((sum, row) => sum + row.quantity, 0)} / {outlet.capacity}
-				</strong>
-				{latest ? (
-					<>
-						<h2>
-							{copy.lastDay} · {latest.day}
-						</h2>
-						<span>
-							{copy.buyers} · {latest.buyers} / {latest.visitors}
-						</span>
-						<span>
-							{copy.sold} · {latest.sold}
-						</span>
-						<strong>
-							{copy.grossCents} · {money(latest.grossCents)}
-						</strong>
-					</>
-				) : (
-					<p>{copy.first}</p>
-				)}
-			</div>
 		</section>
 	);
 }
@@ -97,8 +127,16 @@ export function Journal({
 	select,
 }: Props & { selected: number | undefined; select: (day: number) => void }) {
 	const [scope, setScope] = useState(0);
-	const summary = game.reports.at(selected ? selected - 1 : -1);
-	if (!summary) return <p>{copy.noDays}</p>;
+	const [jump, setJump] = useState('');
+	const latest = game.reports.at(-1);
+	const summary = game.reports.at(selected ? selected - 1 : -1) ?? latest;
+	if (!summary || !latest) return <p>{copy.noDays}</p>;
+	const recent = game.freePlay
+		? game.reports.slice(
+				Math.max(0, (selected ?? latest.day) - 25),
+				Math.min(game.reports.length, (selected ?? latest.day) + 24)
+			)
+		: game.reports;
 	const outletReport = summary.outlets?.find((item) => item.outletId === scope);
 	const report: Report = outletReport ?? summary;
 	const automation = report.automation;
@@ -118,7 +156,7 @@ export function Journal({
 							select(Number(event.target.value));
 						}}
 					>
-						{game.reports
+						{recent
 							.slice()
 							.reverse()
 							.map((item) => (
@@ -131,7 +169,10 @@ export function Journal({
 							))}
 					</select>
 				</label>
-				<h2>
+				<h2
+					id='day-report-title'
+					tabIndex={-1}
+				>
 					{copy.report} {report.day}
 				</h2>
 				{summary.outlets ? (
@@ -160,7 +201,35 @@ export function Journal({
 					</p>
 				)}
 			</div>
-			<dl className={styles.metrics}>
+			{game.freePlay && (
+				<form
+					className={styles.filters}
+					onSubmit={(event) => {
+						event.preventDefault();
+						const day = Number(jump);
+						if (Number.isSafeInteger(day) && day >= 1 && day <= latest.day) select(day);
+					}}
+				>
+					<label>
+						{copy.ending.jump}
+						<Input
+							value={jump}
+							type='number'
+							min={1}
+							max={latest.day}
+							required
+							onChange={(event) => {
+								setJump(event.currentTarget.value);
+							}}
+						/>
+					</label>
+					<Button
+						type='submit'
+						text={copy.ending.openReport}
+					/>
+				</form>
+			)}
+			<dl className={clsx(styles.metrics, styles.reportMetrics)}>
 				{(['revenueCents', 'costCents', 'grossCents', 'cashCents'] as const).map((key) => (
 					<div key={key}>
 						<dt>{key === 'cashCents' ? copy.finance.dayCash : copy[key]}</dt>
@@ -175,6 +244,12 @@ export function Journal({
 					<dt>{copy.finance.net}</dt>
 					<dd>{money(report.netCents ?? report.grossCents)}</dd>
 				</div>
+				{report.supplierSpendCents !== undefined && (
+					<div>
+						<dt>{copy.supply.spent}</dt>
+						<dd>{money(report.supplierSpendCents)}</dd>
+					</div>
+				)}
 				{report.rent && (
 					<div>
 						<dt>{report.rent.status === 'paid' ? copy.finance.rent : copy.finance.unpaid}</dt>

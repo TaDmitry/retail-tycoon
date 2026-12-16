@@ -53,10 +53,7 @@ function Totals({
 	mixedRows?: boolean;
 }) {
 	return (
-		<details
-			className={styles.financeDetails}
-			open
-		>
+		<details className={styles.financeDetails}>
 			<summary>{title}</summary>
 			<Figures
 				items={totals
@@ -192,7 +189,7 @@ function Withdrawal({
 }
 
 export function Finance({
-	initialFilter = defaultFilter,
+	initialFilter,
 	game,
 	mode,
 	locale,
@@ -206,8 +203,10 @@ export function Finance({
 	copy: Labels;
 	controls: Controls;
 }) {
-	const [draft, setDraft] = useState(initialFilter);
-	const [filter, setFilter] = useState(initialFilter);
+	const maxDay = Math.max(game.start.campaignDays, game.day);
+	const defaults = { ...defaultFilter, to: maxDay };
+	const [draft, setDraft] = useState(initialFilter ?? defaults);
+	const [filter, setFilter] = useState(initialFilter ?? defaults);
 	const [rangeError, setRangeError] = useState(false);
 	const { view, feedback, pagination } = useJournalPage(
 		readFinance,
@@ -251,14 +250,6 @@ export function Finance({
 				</>
 			)}
 			{view?.audit.status === 'mismatch' && <p role='alert'>{text.unconfirmedResults}</p>}
-			{view?.total && (
-				<Totals
-					title={text.allTime}
-					total={view.total}
-					copy={text}
-					money={money}
-				/>
-			)}
 			<h3>{text.journal}</h3>
 			<form
 				className={styles.filters}
@@ -284,7 +275,7 @@ export function Finance({
 					<Input
 						type='number'
 						min={1}
-						max={365}
+						max={maxDay}
 						required
 						value={draft.from || ''}
 						onChange={(event) => {
@@ -297,7 +288,7 @@ export function Finance({
 					<Input
 						type='number'
 						min={1}
-						max={365}
+						max={maxDay}
 						required
 						value={draft.to || ''}
 						onChange={(event) => {
@@ -369,6 +360,35 @@ export function Finance({
 			{feedback}
 			{view && (
 				<>
+					{view.operations.length ? (
+						<FinanceHistory
+							linkedId={filter === initialFilter ? initialFilter.query : undefined}
+							rows={view.operations}
+							copy={text}
+							language={language}
+							money={money}
+							related={(id) => {
+								const query = { ...defaults, query: id, order: filter.order };
+								setDraft(query);
+								setFilter(query);
+							}}
+						/>
+					) : (
+						<p>{text.noRows}</p>
+					)}
+				</>
+			)}
+			{pagination}
+			{view?.total && (
+				<Totals
+					title={text.allTime}
+					total={view.total}
+					copy={text}
+					money={money}
+				/>
+			)}
+			{view && (
+				<>
 					{view.period && (
 						<Totals
 							title={text.period}
@@ -386,25 +406,8 @@ export function Finance({
 							mixedRows={filter.type !== 'all' || Boolean(filter.query.trim())}
 						/>
 					)}
-					{view.operations.length ? (
-						<FinanceHistory
-							linkedId={filter === initialFilter ? initialFilter.query : undefined}
-							rows={view.operations}
-							copy={text}
-							language={language}
-							money={money}
-							related={(id) => {
-								const query = { ...defaultFilter, query: id, order: filter.order };
-								setDraft(query);
-								setFilter(query);
-							}}
-						/>
-					) : (
-						<p>{text.noRows}</p>
-					)}
 				</>
 			)}
-			{pagination}
 			<h3>{text.audit}</h3>
 			<p>{text.auditScope}</p>
 			{view && (

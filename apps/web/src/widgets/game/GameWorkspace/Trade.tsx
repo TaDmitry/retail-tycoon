@@ -1,6 +1,7 @@
 import {
 	availableBusiness,
 	averageCostCents,
+	type FinanceFilter,
 	freeSpace,
 	type Game,
 	type Intent,
@@ -20,6 +21,7 @@ import { Button, Input, Modal } from '@/shared/ui';
 
 import styles from './GameWorkspace.module.scss';
 import { moneyFormatter } from './money';
+import { Suppliers } from './Suppliers';
 
 export interface Controls {
 	busy: boolean;
@@ -39,7 +41,15 @@ export function Purchases({
 	copy,
 	locale,
 	controls,
-}: { game: Game; outlet: TradingOutlet } & TradeProps) {
+	mode,
+	viewPurchase,
+}: {
+	game: Game;
+	outlet: TradingOutlet;
+	mode: 'guest' | 'account';
+	viewPurchase: (filter: FinanceFilter) => void;
+} & TradeProps) {
+	const [suppliers, setSuppliers] = useState(game.status !== 'active');
 	const [values, setValues] = useState<Record<string, string>>({});
 	const [review, setReview] = useState(false);
 	const money = moneyFormatter(locale);
@@ -77,115 +87,155 @@ export function Purchases({
 			className={styles.inventory}
 			aria-labelledby='purchase-title'
 		>
-			<h2 id='purchase-title'>
-				{copy.purchases} · {copy.rented}
+			<h2
+				id='purchase-title'
+				tabIndex={-1}
+			>
+				{copy.purchases} · {outlet.type === 'kiosk' ? copy.rented : copy.store}
 			</h2>
-			<p>
-				{copy.balance} {money(game.businessCents)} · {copy.finance.reserved}{' '}
-				{money(reservedRent(game))} · {copy.finance.available} {money(availableBusiness(game))}
-			</p>
-			<div className={styles.orderBody}>
-				<ul className={styles.items}>
-					{items.map(({ product, value, quantity, invalid }) => (
-						<li
-							key={product.id}
-							className={styles.orderItem}
+			<nav
+				className={styles.filters}
+				aria-label={copy.supply.subviews}
+			>
+				<Button
+					text={copy.supply.manual}
+					aria-pressed={!suppliers}
+					disabled={game.status !== 'active' || controls.pending}
+					onClick={() => {
+						controls.clear();
+						setSuppliers(false);
+					}}
+				/>
+				<Button
+					text={copy.supply.open}
+					aria-pressed={suppliers}
+					disabled={controls.pending}
+					onClick={() => {
+						controls.clear();
+						setSuppliers(true);
+					}}
+				/>
+			</nav>
+			{suppliers ? (
+				<Suppliers
+					game={game}
+					outlet={outlet}
+					mode={mode}
+					copy={copy}
+					locale={locale}
+					controls={controls}
+					viewPurchase={viewPurchase}
+				/>
+			) : (
+				<>
+					<p>
+						{copy.balance} {money(game.businessCents)} · {copy.finance.reserved}{' '}
+						{money(reservedRent(game))} · {copy.finance.available} {money(availableBusiness(game))}
+					</p>
+					<div className={styles.orderBody}>
+						<ul className={styles.items}>
+							{items.map(({ product, value, quantity, invalid }) => (
+								<li
+									key={product.id}
+									className={styles.orderItem}
+								>
+									<div>
+										<strong>{product.name[lang]}</strong>
+										<small>
+											{money(product.costCents)} {copy.unit}
+										</small>
+									</div>
+									<Input
+										aria-label={copy.quantity + ' · ' + product.name[lang]}
+										placeholder='0'
+										onFocus={(event) => {
+											const field = event.currentTarget;
+											const cart = field.closest('section')?.querySelector('aside');
+											if (
+												cart &&
+												cart.getBoundingClientRect().top < field.getBoundingClientRect().bottom &&
+												window.matchMedia('(max-width: 52rem)').matches
+											)
+												field.scrollIntoView({ block: 'center' });
+										}}
+										inputMode='numeric'
+										maxLength={6}
+										value={value}
+										hasError={invalid}
+										onChange={(event) => {
+											controls.clear();
+											setValues({ ...values, [product.id]: event.currentTarget.value });
+										}}
+									/>
+									<small>{copy.subtotal}</small>
+									<strong>{invalid ? '–' : money(quantity * product.costCents)}</strong>
+								</li>
+							))}
+						</ul>
+						<aside
+							className={styles.cart}
+							aria-label={copy.order}
 						>
-							<div>
-								<strong>{product.name[lang]}</strong>
-								<small>
-									{money(product.costCents)} {copy.unit}
-								</small>
-							</div>
-							<Input
-								aria-label={copy.quantity + ' · ' + product.name[lang]}
-								placeholder='0'
-								onFocus={(event) => {
-									const field = event.currentTarget;
-									const cart = field.closest('section')?.querySelector('aside');
-									if (
-										cart &&
-										cart.getBoundingClientRect().top < field.getBoundingClientRect().bottom &&
-										window.matchMedia('(max-width: 52rem)').matches
-									)
-										field.scrollIntoView({ block: 'center' });
-								}}
-								inputMode='numeric'
-								maxLength={6}
-								value={value}
-								hasError={invalid}
-								onChange={(event) => {
+							<span>
+								{copy.balance} <strong>{money(game.businessCents)}</strong> · {copy.space}{' '}
+								{freeSpace(outlet)}
+							</span>
+							<strong aria-live='polite'>
+								{copy.total} · {invalid ? '–' : money(total)}
+							</strong>
+							<Button
+								className={styles.primary}
+								text={copy.order}
+								disabled={invalid || typeof order === 'string' || controls.busy}
+								onClick={() => {
 									controls.clear();
-									setValues({ ...values, [product.id]: event.currentTarget.value });
+									setReview(true);
 								}}
 							/>
-							<small>{copy.subtotal}</small>
-							<strong>{invalid ? '–' : money(quantity * product.costCents)}</strong>
-						</li>
-					))}
-				</ul>
-				<aside
-					className={styles.cart}
-					aria-label={copy.order}
-				>
-					<span>
-						{copy.balance} <strong>{money(game.businessCents)}</strong> · {copy.space}{' '}
-						{freeSpace(outlet)}
-					</span>
-					<strong aria-live='polite'>
-						{copy.total} · {invalid ? '–' : money(total)}
-					</strong>
-					<Button
-						className={styles.primary}
-						text={copy.order}
-						disabled={invalid || typeof order === 'string' || controls.busy}
-						onClick={() => {
-							controls.clear();
-							setReview(true);
-						}}
-					/>
-					{hint && <small role='status'>{hint}</small>}
-				</aside>
-			</div>
-			{review && (
-				<Modal
-					aria-label={copy.order}
-					setIsModalOpened={close}
-					withBackground
-					closeOnBackdropClick={false}
-					preventClose={controls.busy}
-					classNameContent={styles.modal}
-				>
-					<div className={styles.form}>
-						<h2>{copy.order}</h2>
-						{selected.map(({ product, quantity }) => (
-							<div key={product.id}>
-								{product.name[lang]} · {quantity} × {money(product.costCents)} ={' '}
-								<strong>{money(quantity * product.costCents)}</strong>
-							</div>
-						))}
-						<strong>
-							{copy.total} · {money(total)}
-						</strong>
-						{controls.feedback}
-						<Button
-							className={styles.primary}
-							text={controls.busy ? copy.busy : copy.confirm}
-							disabled={controls.busy}
-							onClick={() => {
-								controls.submit({ kind: 'buy', lines }, () => {
-									setValues({});
-									setReview(false);
-								});
-							}}
-						/>
-						<Button
-							text={copy.cancel}
-							disabled={controls.busy}
-							onClick={close}
-						/>
+							{hint && <small role='status'>{hint}</small>}
+						</aside>
 					</div>
-				</Modal>
+					{review && (
+						<Modal
+							aria-label={copy.order}
+							setIsModalOpened={close}
+							withBackground
+							closeOnBackdropClick={false}
+							preventClose={controls.busy}
+							classNameContent={styles.modal}
+						>
+							<div className={styles.form}>
+								<h2>{copy.order}</h2>
+								{selected.map(({ product, quantity }) => (
+									<div key={product.id}>
+										{product.name[lang]} · {quantity} × {money(product.costCents)} ={' '}
+										<strong>{money(quantity * product.costCents)}</strong>
+									</div>
+								))}
+								<strong>
+									{copy.total} · {money(total)}
+								</strong>
+								{controls.feedback}
+								<Button
+									className={styles.primary}
+									text={controls.busy ? copy.busy : copy.confirm}
+									disabled={controls.busy}
+									onClick={() => {
+										controls.submit({ kind: 'buy', lines }, () => {
+											setValues({});
+											setReview(false);
+										});
+									}}
+								/>
+								<Button
+									text={copy.cancel}
+									disabled={controls.busy}
+									onClick={close}
+								/>
+							</div>
+						</Modal>
+					)}
+				</>
 			)}
 		</section>
 	);

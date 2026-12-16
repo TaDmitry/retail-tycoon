@@ -132,6 +132,10 @@ export function Modal({
 				withBackground && styles.withBackground,
 				withBackground && state.bgVisible && styles.bgVisible
 			)}
+			onMouseDown={(event) => {
+				// The backdrop must not take focus away from the dialog, even when it stays open.
+				if (event.target === event.currentTarget) event.preventDefault();
+			}}
 			{...(closeOnBackdropClick ? handlers.overlay : {})}
 		>
 			<div

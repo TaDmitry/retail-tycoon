@@ -12,6 +12,7 @@ import {
 	pageSize,
 	searchTerms,
 	sumOperations,
+	supplyOrdinalBase,
 } from '@retail-tycoon/game-core';
 import { sql } from 'kysely';
 
@@ -36,6 +37,21 @@ export async function readFinance(
 				if (replay.audit.status === 'mismatch')
 					return localFinance(game, replay.commands, replay.audit, filter);
 				const source = sql`from retail_tycoon.ledger where owner_id = ${owner} and game_id = ${game.id}`;
+				// The verified history and this SQL projection share the repeatable-read snapshot.
+				// Do not expand delivery JSON for a run without any purchased delivery.
+				const supplierLines = replay.commands.some(
+					({ result }) =>
+						result.kind === 'advance' &&
+						result.deliveries?.some(({ reason }) => reason === 'purchased')
+				)
+					? sql`
+	union all
+	select revision, command_id, day, (delivery->>'outletId')::integer, delivery,
+		idx + ${supplyOrdinalBase}::integer, null::text, delivery->>'contractId', delivery->>'supplierId'
+	from ledger cross join lateral jsonb_array_elements(case when kind = 'advance' then result->'deliveries' end)
+		with ordinality as deliveries(delivery, idx)
+	where delivery->>'reason' = 'purchased'`
+					: sql``;
 				const { term, products, types, exactId } = searchTerms(filter.query);
 				const scope =
 					filter.scope === 'all'
@@ -77,16 +93,17 @@ day_parts as (
 		else '[]'::jsonb end
 	) with ordinality as parts(part, idx)
 ), purchase_lines as (
-	select revision, command_id, day, outlet_id, line, idx as ordinal, null::text as rule_id
+	select revision, command_id, day, outlet_id, line, idx as ordinal,
+		null::text as rule_id, null::text as contract_id, null::text as supplier_id
 	from ledger cross join lateral jsonb_array_elements(case when kind = 'buy' then intent->'lines' end)
 		with ordinality as lines(line, idx)
 	union all
 	-- Checks belong to the whole day, not to each day_part. Skips reserve their positions.
 	select revision, command_id, day, (entry->>'outletId')::integer, entry,
-		idx + ${automationOrdinalBase}::integer, entry->>'ruleId'
+		idx + ${automationOrdinalBase}::integer, entry->>'ruleId', null::text, null::text
 	from ledger cross join lateral jsonb_array_elements(case when kind = 'advance' then result->'automation' end)
 		with ordinality as checks(entry, idx)
-	where entry->>'reason' = 'purchased'
+	where entry->>'reason' = 'purchased'${supplierLines}
 ), inputs as (
 	select revision, command_id, day, kind, intent, outlet_id, result, idx, line_offset, line_count
 	from day_parts
@@ -94,7 +111,7 @@ day_parts as (
 	select revision, command_id, day, kind, intent, outlet_id, result, 0, 0, 0
 	from ledger where kind in ('price', 'withdraw', 'upgrade', 'open')
 ), effects as (
-	select revision, command_id, day, outlet_id, rule_id, 'buy'::text as type, ordinal,
+	select revision, command_id, day, outlet_id, rule_id, contract_id, supplier_id, 'buy'::text as type, ordinal,
 		line->>'productId' as product_id, (line->>'quantity')::integer as quantity,
 		(line->>'unitCents')::numeric as unit_cents, null::numeric as previous_cents,
 		(line->>'quantity')::integer as inventory_quantity,
@@ -106,7 +123,7 @@ day_parts as (
 		0::numeric as rent, 0::numeric as withdrawn, 0::numeric as purchases, 0::numeric as expansion
 	from purchase_lines
 	union all
-	select l.revision, l.command_id, l.day, l.outlet_id, null::text, item.*,
+	select l.revision, l.command_id, l.day, l.outlet_id, null::text, null::text, null::text, item.*,
 		case when kind in ('upgrade','open') then (result->>'amountCents')::numeric else 0 end
 	from inputs l cross join lateral (
 		select 'sale', l.line_offset + idx, line->>0, (line->>2)::integer, (line->>3)::numeric, null::numeric,
@@ -149,7 +166,8 @@ day_parts as (
 ), page as (
 	select revision, ordinal, jsonb_strip_nulls(jsonb_build_object(
 		'id', id, 'commandId', command_id, 'day', day, 'revision', revision, 'order', ordinal,
-		'source', case when rule_id is not null then 'automation' end, 'ruleId', rule_id,
+		'source', case when contract_id is not null then 'contract' when rule_id is not null then 'automation' end,
+		'ruleId', rule_id, 'contractId', contract_id, 'supplierId', supplier_id,
 		'type', type, 'productId', product_id, 'quantity', quantity, 'unitCents', unit_cents,
 		'previousCents', previous_cents, 'inventoryQuantity', inventory_quantity, 'inventoryCents', inventory_cents,
 		'requiredCents', required_cents, 'balanceCents', balance_cents,

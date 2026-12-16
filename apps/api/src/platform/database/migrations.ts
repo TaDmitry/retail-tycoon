@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import { type Migration, Migrator } from 'kysely/migration';
 
 import { authMigration } from '../../modules/auth/auth-migration.js';
+import { campaignMigration } from '../../modules/game/campaign-migration.js';
 import { financeMigration } from '../../modules/game/finance-migration.js';
 import { gameMigration } from '../../modules/game/game-migration.js';
 import { ledgerMigration } from '../../modules/game/ledger-migration.js';
@@ -29,6 +30,7 @@ alter table retail_tycoon.ledger add constraint ledger_operation_scope check (
 `.execute(db);
 		},
 	},
+	'007_campaign': campaignMigration,
 };
 
 export async function migrateDatabase(db: Database): Promise<number> {

@@ -11,7 +11,14 @@ import {
 	Query,
 	Req,
 } from '@nestjs/common';
-import { createGame, isCommand, operationTypes, snapshot } from '@retail-tycoon/game-core';
+import {
+	createGame,
+	currentEconomyVersion,
+	isCommand,
+	maxGameDay,
+	operationTypes,
+	snapshot,
+} from '@retail-tycoon/game-core';
 import type { Request } from 'express';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -20,14 +27,21 @@ import { DATABASE, type Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError } from '../../platform/errors/transport-error.js';
 import { AuthService } from '../auth/auth.service.js';
 import { readFinance } from './finance.js';
-import { applyCommand, readAdaptation, readAutomation, readSaved } from './ledger.js';
+import {
+	advanceStep,
+	applyCommand,
+	readAdaptation,
+	readAutomation,
+	readSaved,
+	readSupplies,
+} from './ledger.js';
 
 const command = z.union([
 	z.strictObject({ kind: z.literal('start') }),
 	z.strictObject({ kind: z.literal('replace'), saveVersion: z.string().min(1).max(64) }),
 ]);
 
-const automationQuery = z.strictObject({
+const purchaseHistoryQuery = z.strictObject({
 	version: z.string().min(1).max(64),
 	scope: z.union([z.literal('all'), z.coerce.number().int().min(1).max(2147483647)]),
 	result: z.enum(['all', 'purchased', 'skipped']),
@@ -52,8 +66,8 @@ const adaptationQuery = z.strictObject({
 const financeQuery = z
 	.strictObject({
 		version: z.string().min(1).max(64),
-		from: z.coerce.number().int().min(1).max(365),
-		to: z.coerce.number().int().min(1).max(365),
+		from: z.coerce.number().int().min(1).max(maxGameDay),
+		to: z.coerce.number().int().min(1).max(maxGameDay),
 		scope: z.union([z.enum(['all', 'business']), z.coerce.number().int().min(1).max(2147483647)]),
 		type: z.enum(['all', ...operationTypes]),
 		query: z.string().max(100),
@@ -97,7 +111,7 @@ export class GameController {
 	@Get('automation')
 	async automation(@Req() request: Request, @Query() input: unknown) {
 		const { id } = await this.owner(request);
-		const filter = automationQuery.safeParse(input);
+		const filter = purchaseHistoryQuery.safeParse(input);
 		if (!filter.success) throw new BadRequestException();
 		return readAutomation(this.db, id, filter.data.version, filter.data);
 	}
@@ -111,6 +125,22 @@ export class GameController {
 		return readAdaptation(this.db, id, version, filter);
 	}
 
+	@Get('supplies')
+	async supplies(@Req() request: Request, @Query() input: unknown) {
+		const { id } = await this.owner(request);
+		const parsed = purchaseHistoryQuery.safeParse(input);
+		if (!parsed.success) throw new BadRequestException();
+		const { version, ...filter } = parsed.data;
+		return readSupplies(this.db, id, version, filter);
+	}
+
+	@Post('advance-step')
+	async advance(@Req() request: Request, @Body() body: unknown) {
+		const { id } = await this.owner(request);
+		if (!isCommand(body) || body.kind !== 'advance') throw new BadRequestException();
+		return advanceStep(this.db, id, body);
+	}
+
 	@Post()
 	async save(@Req() request: Request, @Body() body: unknown) {
 		const { id } = await this.owner(request);
@@ -118,7 +148,7 @@ export class GameController {
 		const result = command.safeParse(body);
 		if (!result.success) throw new BadRequestException();
 		const action = result.data;
-		const game = createGame(randomUUID(), randomUUID());
+		const game = createGame(randomUUID(), randomUUID(), currentEconomyVersion);
 		const json = JSON.stringify(snapshot(game));
 		const query =
 			action.kind === 'start'
