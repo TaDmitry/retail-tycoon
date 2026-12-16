@@ -5,14 +5,11 @@ import {
 	defaultFilter,
 	type FinanceFilter,
 	type FinanceTotals,
-	type FinanceView,
 	type Game,
 	operationNames,
 	operationTypes,
-	pageSize,
-	version,
 } from '@retail-tycoon/game-core';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { readFinance } from '@/features/game/session';
 import type en from '@/shared/messages/en';
@@ -22,6 +19,7 @@ import { Figures, FinanceHistory } from './FinanceHistory';
 import styles from './GameWorkspace.module.scss';
 import { moneyFormatter } from './money';
 import type { Controls } from './Trade';
+import { useJournalPage } from './useJournalPage';
 
 type Labels = typeof en.home.game;
 type Copy = Labels['finance'];
@@ -194,55 +192,36 @@ function Withdrawal({
 }
 
 export function Finance({
+	initialFilter = defaultFilter,
 	game,
 	mode,
 	locale,
 	copy,
 	controls,
 }: {
+	initialFilter?: FinanceFilter;
 	game: Game;
 	mode: 'guest' | 'account';
 	locale: string;
 	copy: Labels;
 	controls: Controls;
 }) {
-	const [draft, setDraft] = useState(defaultFilter);
-	const [filter, setFilter] = useState(defaultFilter);
-	const [result, setResult] = useState<{
-		filter: FinanceFilter;
-		version: string;
-		view?: FinanceView;
-		changed?: boolean;
-	}>();
-	const [request, retry] = useState(0);
+	const [draft, setDraft] = useState(initialFilter);
+	const [filter, setFilter] = useState(initialFilter);
 	const [rangeError, setRangeError] = useState(false);
-	const gameVersion = version(game);
-	useEffect(() => {
-		const abort = new AbortController();
-		readFinance(mode, game, filter, abort.signal).then(
-			(view) => {
-				if (!abort.signal.aborted) setResult({ version: gameVersion, filter, view });
-			},
-			(error: unknown) => {
-				if (!abort.signal.aborted)
-					setResult({
-						version: gameVersion,
-						filter,
-						changed: error instanceof Error && error.message === 'changed',
-					});
-			}
-		);
-		return () => {
-			abort.abort();
-		};
-	}, [filter, game, gameVersion, mode, request]);
-	const status = result?.version === gameVersion && result.filter === filter ? result : undefined;
-	const view = status?.view;
+	const { view, feedback, pagination } = useJournalPage(
+		readFinance,
+		mode,
+		game,
+		filter,
+		setFilter,
+		copy,
+		copy.finance
+	);
 	const current = view?.current;
 	const text = copy.finance;
 	const money = moneyFormatter(locale);
 	const language = locale === 'ru' ? 'ru' : 'en';
-	const pages = view ? Math.max(1, Math.ceil(view.count / pageSize)) : 1;
 	return (
 		<section
 			aria-labelledby='finance-title'
@@ -387,22 +366,7 @@ export function Finance({
 				/>
 				{rangeError && <p role='alert'>{text.rangeError}</p>}
 			</form>
-			{!status && <p role='status'>{text.loading}</p>}
-			{status && !view && (
-				<div role='alert'>
-					<p>{status.changed ? copy.changed : text.unavailable}</p>
-					<Button
-						text={status.changed ? copy.reload : text.retry}
-						onClick={() => {
-							if (status.changed) window.location.reload();
-							else {
-								setResult(undefined);
-								retry(request + 1);
-							}
-						}}
-					/>
-				</div>
-			)}
+			{feedback}
 			{view && (
 				<>
 					{view.period && (
@@ -424,6 +388,7 @@ export function Finance({
 					)}
 					{view.operations.length ? (
 						<FinanceHistory
+							linkedId={filter === initialFilter ? initialFilter.query : undefined}
 							rows={view.operations}
 							copy={text}
 							language={language}
@@ -439,25 +404,7 @@ export function Finance({
 					)}
 				</>
 			)}
-			<div className={styles.filters}>
-				<Button
-					text={text.previous}
-					disabled={!view || filter.page <= 1}
-					onClick={() => {
-						setFilter({ ...filter, page: filter.page - 1 });
-					}}
-				/>
-				<span role='status'>
-					{text.page} {filter.page} {text.of} {view ? pages : '…'}
-				</span>
-				<Button
-					text={text.next}
-					disabled={!view || filter.page >= pages}
-					onClick={() => {
-						setFilter({ ...filter, page: filter.page + 1 });
-					}}
-				/>
-			</div>
+			{pagination}
 			<h3>{text.audit}</h3>
 			<p>{text.auditScope}</p>
 			{view && (

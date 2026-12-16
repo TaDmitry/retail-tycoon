@@ -25,6 +25,12 @@ await test('applies migrations idempotently, limits runtime privileges and repor
 	assert(recorded.some((row) => row.name === '004_ledger'));
 	assert(recorded.some((row) => row.name === '005_finance'));
 	assert(recorded.some((row) => row.name === '006_progression'));
+	const owner = await sql`
+		select has_schema_privilege('retail_tycoon', 'CREATE') as ddl,
+			has_table_privilege('retail_tycoon.ledger', 'UPDATE') as edit,
+			has_table_privilege('kysely_migration', 'INSERT') as metadata_write
+	`.execute(migration);
+	assert.deepEqual(owner.rows[0], { ddl: true, edit: true, metadata_write: true });
 	const rights = await sql`select has_table_privilege('retail_tycoon.ledger','SELECT') as read,
 has_table_privilege('retail_tycoon.ledger','INSERT') as append,
 has_table_privilege('retail_tycoon.ledger','UPDATE') as edit,

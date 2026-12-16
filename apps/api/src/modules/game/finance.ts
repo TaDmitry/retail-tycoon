@@ -1,6 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import {
 	addDifference,
+	automationOrdinalBase,
 	contributionFields,
 	currentFinances,
 	type FinanceFilter,
@@ -9,16 +10,14 @@ import {
 	localFinance,
 	operationRows,
 	pageSize,
-	reconcile,
 	searchTerms,
 	sumOperations,
-	version,
 } from '@retail-tycoon/game-core';
 import { sql } from 'kysely';
 
 import type { Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError } from '../../platform/errors/transport-error.js';
-import { readJournal, readSaved } from './ledger.js';
+import { readHistory } from './ledger.js';
 
 export async function readFinance(
 	db: Database,
@@ -32,13 +31,12 @@ export async function readFinance(
 			.setIsolationLevel('repeatable read')
 			.setAccessMode('read only')
 			.execute(async (trx) => {
-				const game = await readSaved(trx, owner);
-				if (!game || version(game) !== expected) throw new HttpException('Saved game changed', 412);
-				const replay = reconcile(game, await readJournal(trx, owner, game.id));
+				const replay = await readHistory(trx, owner, expected);
+				const { game } = replay;
 				if (replay.audit.status === 'mismatch')
 					return localFinance(game, replay.commands, replay.audit, filter);
 				const source = sql`from retail_tycoon.ledger where owner_id = ${owner} and game_id = ${game.id}`;
-				const { term, products, types } = searchTerms(filter.query);
+				const { term, products, types, exactId } = searchTerms(filter.query);
 				const scope =
 					filter.scope === 'all'
 						? sql`true`
@@ -46,10 +44,12 @@ export async function readFinance(
 							? sql`outlet_id is null`
 							: sql`outlet_id = ${filter.scope}`;
 				const type = filter.type === 'all' ? sql`true` : sql`type = ${filter.type}`;
-				const search = term
-					? sql`(strpos(id, ${term}) > 0 or type = any(${types}::text[])
+				const search = exactId
+					? sql`id = ${term}`
+					: term
+						? sql`(strpos(id, ${term}) > 0 or type = any(${types}::text[])
 					or product_id = any(${products}::text[]))`
-					: sql`true`;
+						: sql`true`;
 				const order =
 					filter.order === 'oldest'
 						? sql`revision asc, ordinal asc`
@@ -76,29 +76,41 @@ day_parts as (
 		case when l.kind = 'advance' then coalesce(l.result->'outlets', jsonb_build_array(l.result))
 		else '[]'::jsonb end
 	) with ordinality as parts(part, idx)
+), purchase_lines as (
+	select revision, command_id, day, outlet_id, line, idx as ordinal, null::text as rule_id
+	from ledger cross join lateral jsonb_array_elements(case when kind = 'buy' then intent->'lines' end)
+		with ordinality as lines(line, idx)
+	union all
+	-- Checks belong to the whole day, not to each day_part. Skips reserve their positions.
+	select revision, command_id, day, (entry->>'outletId')::integer, entry,
+		idx + ${automationOrdinalBase}::integer, entry->>'ruleId'
+	from ledger cross join lateral jsonb_array_elements(case when kind = 'advance' then result->'automation' end)
+		with ordinality as checks(entry, idx)
+	where entry->>'reason' = 'purchased'
 ), inputs as (
 	select revision, command_id, day, kind, intent, outlet_id, result, idx, line_offset, line_count
 	from day_parts
 	union all
 	select revision, command_id, day, kind, intent, outlet_id, result, 0, 0, 0
-	from ledger where kind <> 'advance'
+	from ledger where kind in ('price', 'withdraw', 'upgrade', 'open')
 ), effects as (
-	select l.*, item.*, case when kind in ('upgrade','open') then (result->>'amountCents')::numeric else 0 end as expansion
+	select revision, command_id, day, outlet_id, rule_id, 'buy'::text as type, ordinal,
+		line->>'productId' as product_id, (line->>'quantity')::integer as quantity,
+		(line->>'unitCents')::numeric as unit_cents, null::numeric as previous_cents,
+		(line->>'quantity')::integer as inventory_quantity,
+		(line->>'quantity')::numeric * (line->>'unitCents')::numeric as inventory_cents,
+		null::numeric as required_cents, null::numeric as balance_cents,
+		0::numeric as revenue, 0::numeric as "costOfGoods", 0::numeric as operating,
+		0::numeric as inflow, (line->>'quantity')::numeric * (line->>'unitCents')::numeric as outflow,
+		(line->>'quantity')::numeric * (line->>'unitCents')::numeric as purchased,
+		0::numeric as rent, 0::numeric as withdrawn, 0::numeric as purchases, 0::numeric as expansion
+	from purchase_lines
+	union all
+	select l.revision, l.command_id, l.day, l.outlet_id, null::text, item.*,
+		case when kind in ('upgrade','open') then (result->>'amountCents')::numeric else 0 end
 	from inputs l cross join lateral (
-		select 'buy'::text as type, idx as ordinal, line->>'productId' as product_id,
-			(line->>'quantity')::integer as quantity, (line->>'unitCents')::numeric as unit_cents,
-			null::numeric as previous_cents, (line->>'quantity')::integer as inventory_quantity,
-			(line->>'quantity')::numeric * (line->>'unitCents')::numeric as inventory_cents,
-			null::numeric as required_cents, null::numeric as balance_cents,
-			0::numeric as revenue, 0::numeric as "costOfGoods", 0::numeric as operating,
-			0::numeric as inflow, (line->>'quantity')::numeric * (line->>'unitCents')::numeric as outflow,
-			(line->>'quantity')::numeric * (line->>'unitCents')::numeric as purchased,
-			0::numeric as rent, 0::numeric as withdrawn, 0::numeric as purchases
-		from jsonb_array_elements(case when kind = 'buy' then intent->'lines' else '[]'::jsonb end)
-			with ordinality as lines(line, idx)
-		union all
-		select 'sale', l.line_offset + idx, line->>0, (line->>2)::integer, (line->>3)::numeric, null,
-			-(line->>2)::integer, -(line->>4)::numeric, null, null,
+		select 'sale', l.line_offset + idx, line->>0, (line->>2)::integer, (line->>3)::numeric, null::numeric,
+			-(line->>2)::integer, -(line->>4)::numeric, null::numeric, null::numeric,
 			(line->>2)::numeric * (line->>3)::numeric, (line->>4)::numeric, 0,
 			(line->>2)::numeric * (line->>3)::numeric, 0, 0, 0, 0, 0
 		from jsonb_array_elements(case when kind = 'advance' then result->'lines' else '[]'::jsonb end)
@@ -137,6 +149,7 @@ day_parts as (
 ), page as (
 	select revision, ordinal, jsonb_strip_nulls(jsonb_build_object(
 		'id', id, 'commandId', command_id, 'day', day, 'revision', revision, 'order', ordinal,
+		'source', case when rule_id is not null then 'automation' end, 'ruleId', rule_id,
 		'type', type, 'productId', product_id, 'quantity', quantity, 'unitCents', unit_cents,
 		'previousCents', previous_cents, 'inventoryQuantity', inventory_quantity, 'inventoryCents', inventory_cents,
 		'requiredCents', required_cents, 'balanceCents', balance_cents,

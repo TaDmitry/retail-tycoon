@@ -1,3 +1,4 @@
+import type { AutomationReason, AutomationRule } from './automation.ts';
 import { type Command, type Effect, execute, isCommand } from './commands.ts';
 import { type RentPayment, rentTerms } from './finance.ts';
 import type { DayEffect, Observation } from './simulation.ts';
@@ -11,7 +12,28 @@ type OutletEntry = [
 	lines: DayEffect['lines'],
 	rent?: RentPayment,
 ];
+// Separate historical quotes from the checked output. A quote cannot validate itself:
+// the reconstructed cost is independently compared even on a skipped order.
+type CompactCheck = [
+	ruleId: string,
+	threshold: number,
+	quantity: number,
+	maxUnitCents: number | null,
+	maxBudgetCents: number | null,
+	stockBefore: number,
+	totalCents: number,
+	reason: AutomationReason,
+];
 export type Entry =
+	| [id: string, kind: 'rule', rule: AutomationRule]
+	| [
+			id: string,
+			kind: 'automated',
+			scope: number | null,
+			outlets: OutletEntry[],
+			quotes: number[],
+			checks: CompactCheck[],
+	  ]
 	| [
 			id: string,
 			kind: 'advance',
@@ -42,16 +64,35 @@ export type Entry =
 
 export function pack(cmd: Command, effect: Effect): Entry {
 	if (cmd.kind === 'advance' && effect.kind === 'advance') {
-		if (effect.outlets)
-			return [
-				cmd.commandId,
-				'day',
-				effect.outlets.map(({ report, lines }) => {
-					const outlet: OutletEntry = [report.outletId, report.visitors, report.buyers, lines];
+		if (effect.outlets || effect.automation) {
+			const outlets = (effect.outlets ?? [{ report: effect.report, lines: effect.lines }]).map(
+				({ report, lines }) => {
+					const id = 'outletId' in report ? report.outletId : 1;
+					const outlet: OutletEntry = [id, report.visitors, report.buyers, lines];
 					if (report.rent) outlet.push(report.rent);
 					return outlet;
-				}),
-			];
+				}
+			);
+			if (effect.automation && effect.quotes)
+				return [
+					cmd.commandId,
+					'automated',
+					cmd.outletId,
+					outlets,
+					effect.quotes,
+					effect.automation.map((check) => [
+						check.ruleId,
+						check.threshold,
+						check.quantity,
+						check.maxUnitCents,
+						check.maxBudgetCents,
+						check.stockBefore,
+						check.totalCents,
+						check.reason,
+					]),
+				];
+			return [cmd.commandId, 'day', outlets];
+		}
 		if (cmd.outletId === null)
 			return [
 				cmd.commandId,
@@ -72,6 +113,7 @@ export function pack(cmd: Command, effect: Effect): Entry {
 		if (effect.report.rent) entry.push(effect.report.rent);
 		return entry;
 	}
+	if (cmd.kind === 'rule' && effect.kind === 'rule') return [cmd.commandId, 'rule', effect.rule];
 	if (cmd.kind === 'buy' && effect.kind === 'buy') {
 		const entry: Extract<Entry, [string, 'buy', ...unknown[]]> = [
 			cmd.commandId,
@@ -111,6 +153,12 @@ function unpack(game: Game, entry: Entry): Command {
 		outletId: game.outlets[0].id,
 	};
 	switch (entry[1]) {
+		case 'rule': {
+			const { ruleId, ...rule } = entry[2];
+			return { ...common, kind: 'rule', ...rule };
+		}
+		case 'automated':
+			return { ...common, kind: 'advance', day: game.day, outletId: entry[2] };
 		case 'day':
 			return { ...common, kind: 'advance', day: game.day, outletId: null };
 		case 'advance':
@@ -218,6 +266,7 @@ function compareGame(compare: Compare, rebuilt: Game, saved: Game) {
 	compare('personalCents', rebuilt.personalCents, saved.personalCents);
 	compare('stage', rebuilt.stage, saved.stage);
 	compare('expansionCents', rebuilt.expansionCents, saved.expansionCents);
+	correction(compare, rebuilt.rules, saved.rules, 'rules');
 	for (const { id } of rebuilt.outlets
 		.concat(saved.outlets)
 		.filter(
@@ -256,21 +305,38 @@ function correction(compare: Compare, expected: unknown, actual: unknown, field:
 		compare(field, expected, actual);
 		return;
 	}
-	if (Array.isArray(expected) && Array.isArray(actual) && expected.length === actual.length) {
+	if (Array.isArray(expected) && Array.isArray(actual)) {
+		if (expected.length !== actual.length) {
+			compare(field + '.length', expected.length, actual.length);
+			return;
+		}
 		for (const [index, value] of expected.entries())
 			correction(compare, value, actual[index], field + '.' + String(index));
 		return;
 	}
-	if (
-		record(expected) &&
-		record(actual) &&
-		Object.keys(expected).length === Object.keys(actual).length
-	) {
+	if (record(expected) && record(actual)) {
+		const expectedSize = Object.keys(expected).length;
+		const actualSize = Object.keys(actual).length;
+		if (expectedSize !== actualSize) {
+			compare(field + '.keyCount', expectedSize, actualSize);
+			return;
+		}
 		for (const [key, value] of Object.entries(expected))
 			correction(compare, value, actual[key], field + '.' + key);
 		return;
 	}
-	compare(field, JSON.stringify(expected), JSON.stringify(actual));
+	const left = diagnosticValue(expected);
+	const right = diagnosticValue(actual);
+	compare(field, left, left === right ? right + ' (different)' : right);
+}
+
+// Never send whole reports or malformed nested payloads back in a paged audit.
+function diagnosticValue(value: unknown) {
+	if (Array.isArray(value)) return 'array(' + String(value.length) + ')';
+	if (record(value)) return 'object(' + String(Object.keys(value).length) + ')';
+	if (typeof value === 'string' && value.length > 100)
+		return 'string(' + String(value.length) + ')';
+	return value === undefined ? 'missing' : JSON.stringify(value);
 }
 function observation(game: Game, outletId: number, report: unknown, lines: unknown): Observation {
 	const outlet = game.outlets.find((item) => item.id === outletId);
@@ -298,15 +364,22 @@ function observations(game: Game, result: unknown) {
 }
 
 function compactObservations(game: Game, entry: Entry) {
-	if (entry[1] === 'day')
+	if (entry[1] === 'day' || entry[1] === 'automated')
 		return new Map(
-			entry[2].map(
+			(entry[1] === 'day' ? entry[2] : entry[3]).map(
 				([id, visitors, buyers, lines]) =>
 					[id, observation(game, id, { visitors, buyers }, lines)] as const
 			)
 		);
 	if (entry[1] !== 'advance') throw new RangeError('Invalid day');
 	return observation(game, game.outlets[0].id, { visitors: entry[2], buyers: entry[3] }, entry[4]);
+}
+
+function priceObservations(day: unknown, entry: Entry, compact: boolean): number[] {
+	if (compact) return entry[1] === 'automated' ? entry[4] : [];
+	if (!record(day) || !Object.hasOwn(day, 'quotes')) return [];
+	if (!Array.isArray(day.quotes)) throw new RangeError('Invalid quotes');
+	return day.quotes as number[];
 }
 
 function replay(saved: Game, history: readonly unknown[], compact: boolean, repeatId?: string) {
@@ -348,7 +421,8 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 					? compact
 						? compactObservations(rebuilt, entry)
 						: observations(rebuilt, row.result)
-					: true
+					: true,
+				intent.kind === 'advance' ? priceObservations(row.result, entry, compact) : undefined
 			);
 			if ('error' in result) {
 				compare('operation.' + seq, 'valid', result.error);
@@ -406,7 +480,7 @@ export function inspectGuest(value: unknown, repeatId?: string) {
 		return game ? { game, ...replay(game, [], true) } : null;
 	}
 	if (
-		(value.format !== FORMAT && value.format !== 4 && value.format !== 3) ||
+		(value.format !== FORMAT && value.format !== 5 && value.format !== 4 && value.format !== 3) ||
 		!Array.isArray(operations)
 	)
 		return null;

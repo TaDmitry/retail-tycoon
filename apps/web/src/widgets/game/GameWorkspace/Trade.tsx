@@ -25,7 +25,7 @@ export interface Controls {
 	busy: boolean;
 	pending: boolean;
 	feedback: ReactNode;
-	submit: (intent: Intent, done: () => void) => void;
+	submit: (intent: Intent, done?: () => void) => void;
 	clear: () => void;
 }
 interface TradeProps {

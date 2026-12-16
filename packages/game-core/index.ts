@@ -1,3 +1,4 @@
+export * from './automation.ts';
 export * from './catalog.ts';
 export * from './commands.ts';
 export * from './finance.ts';

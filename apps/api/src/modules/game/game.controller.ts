@@ -20,12 +20,19 @@ import { DATABASE, type Database } from '../../platform/database/database.js';
 import { DatabaseUnavailableError } from '../../platform/errors/transport-error.js';
 import { AuthService } from '../auth/auth.service.js';
 import { readFinance } from './finance.js';
-import { applyCommand, readSaved } from './ledger.js';
+import { applyCommand, readAutomation, readSaved } from './ledger.js';
 
 const command = z.union([
 	z.strictObject({ kind: z.literal('start') }),
 	z.strictObject({ kind: z.literal('replace'), saveVersion: z.string().min(1).max(64) }),
 ]);
+
+const automationQuery = z.strictObject({
+	version: z.string().min(1).max(64),
+	scope: z.union([z.literal('all'), z.coerce.number().int().min(1).max(2147483647)]),
+	result: z.enum(['all', 'purchased', 'skipped']),
+	page: z.coerce.number().int().min(1).max(1000000),
+});
 
 const financeQuery = z
 	.strictObject({
@@ -59,6 +66,7 @@ export class GameController {
 		try {
 			return { game: await readSaved(this.db, id) };
 		} catch (cause) {
+			if (cause instanceof HttpException) throw cause;
 			throw new DatabaseUnavailableError('Cannot load game', { cause });
 		}
 	}
@@ -69,6 +77,14 @@ export class GameController {
 		const filter = financeQuery.safeParse(input);
 		if (!filter.success) throw new BadRequestException();
 		return readFinance(this.db, id, filter.data.version, filter.data);
+	}
+
+	@Get('automation')
+	async automation(@Req() request: Request, @Query() input: unknown) {
+		const { id } = await this.owner(request);
+		const filter = automationQuery.safeParse(input);
+		if (!filter.success) throw new BadRequestException();
+		return readAutomation(this.db, id, filter.data.version, filter.data);
 	}
 
 	@Post()

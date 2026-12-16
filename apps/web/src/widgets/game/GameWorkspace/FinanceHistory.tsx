@@ -1,5 +1,5 @@
 import { catalog, type Operation, operationNames, sourceByType } from '@retail-tycoon/game-core';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
 import type en from '@/shared/messages/en';
 import { Button } from '@/shared/ui';
@@ -8,18 +8,24 @@ import styles from './GameWorkspace.module.scss';
 import type { moneyFormatter } from './money';
 
 export function FinanceHistory({
+	linkedId,
 	rows,
 	copy,
 	language,
 	money,
 	related,
 }: {
+	linkedId?: string;
 	rows: Operation[];
 	copy: typeof en.home.game.finance;
 	language: 'en' | 'ru';
 	money: ReturnType<typeof moneyFormatter>;
 	related: (id: string) => void;
 }) {
+	const linked = useRef<HTMLElement>(null);
+	useEffect(() => {
+		if (linkedId) linked.current?.focus();
+	}, [linkedId]);
 	return (
 		<ul className={styles.financeHistory}>
 			{rows.map((row) => {
@@ -31,10 +37,11 @@ export function FinanceHistory({
 				const figures: [string, string | number][] = [
 					[copy.operationId, row.id],
 					[copy.orderNumber, row.order],
-					[copy.source, copy[sourceByType[row.type]]],
+					[copy.source, copy[row.source ?? sourceByType[row.type]]],
 					[copy.outlet, outlet],
 					[copy.cashDelta, money(cash)],
 				];
+				if (row.ruleId) figures.push([copy.ruleId, row.ruleId], [copy.commandId, row.commandId]);
 				if (row.quantity !== undefined) figures.push([copy.quantity, row.quantity]);
 				if (row.unitCents !== undefined) figures.push([copy.unitPrice, money(row.unitCents)]);
 				if (row.previousCents !== undefined)
@@ -57,9 +64,13 @@ export function FinanceHistory({
 				if (row.type === 'advance') figures.push([copy.purchases, row.purchases ?? 0]);
 				return (
 					<li key={row.id}>
-						<details className={styles.financeDetails}>
-							<summary>
+						<details
+							className={styles.financeDetails}
+							open={row.id === linkedId}
+						>
+							<summary ref={row.id === linkedId ? linked : undefined}>
 								{copy.day} {row.day} · {title}
+								{row.source === 'automation' ? ' · ' + copy.automation : ''}
 								{name ? ' · ' + name : ''}
 								{cash ? ' · ' + money(cash) : ''}
 							</summary>

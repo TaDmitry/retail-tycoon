@@ -130,6 +130,7 @@ it('preserves sales on the bankruptcy day and leaves the failed payment outside 
 		rentFromRevision,
 		outlets: [{ rent, openedDay, ...outlet }],
 		expansionCents,
+		rules,
 		...base
 	} = start();
 	outlet.stock[0] = { productId: 'bread', quantity: 20, totalCostCents: 2000, retailCents: 400 };
@@ -190,6 +191,7 @@ it('migrates V3 without retroactive rent or reserve and detects gaps, tampering 
 		rentFromRevision,
 		outlets: [{ rent, openedDay, ...outlet }],
 		expansionCents,
+		rules,
 		...old
 	} = snapshot(legacy.game);
 	const v3 = { ...old, outlet, format: 3, operations: legacy.entries };
@@ -259,6 +261,7 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		rentFromRevision,
 		outlets: [{ rent, openedDay, ...outlet }],
 		expansionCents,
+		rules,
 		opening,
 		reports,
 		...base
@@ -275,7 +278,12 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 	if (!converted) throw Error('Invalid V2 save');
 	const old = run({ ...converted.game, rentFromRevision: Infinity });
 	old.post({ kind: 'buy', lines: [bread] });
-	const { outlets: priorOutlets, expansionCents: priorExpansion, ...prior } = snapshot(old.game);
+	const {
+		outlets: priorOutlets,
+		expansionCents: priorExpansion,
+		rules: priorRules,
+		...prior
+	} = snapshot(old.game);
 	const v3 = { ...prior, format: 3, outlet, operations: old.entries };
 	v3.outlet = { ...outlet, stock: priorOutlets[0].stock };
 	const saved = decodeGuest(v3);
@@ -290,6 +298,7 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 	const {
 		outlets: completeOutlets,
 		expansionCents: completeExpansion,
+		rules: completeRules,
 		...complete
 	} = snapshot(year.game);
 	const {

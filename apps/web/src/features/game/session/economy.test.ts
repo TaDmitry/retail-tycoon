@@ -73,6 +73,7 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 		rentFromRevision,
 		outlets: [{ rent, openedDay, ...outlet }],
 		expansionCents,
+		rules,
 		...legacy
 	} = start();
 	outlet.stock[0] = {
