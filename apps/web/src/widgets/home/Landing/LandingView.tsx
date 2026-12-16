@@ -282,7 +282,7 @@ export function LandingView({
 				>
 					{languages}
 					<div className={styles.viewerSlot}>
-						{state.kind === 'guest' && (
+						{!viewer && (state.kind === 'guest' || state.kind === 'viewer-error') && (
 							<div className={styles.accountActions}>
 								<Button
 									ref={signInRef}

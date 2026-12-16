@@ -1,4 +1,9 @@
 export default {
+	notFound: {
+		title: 'Page not found',
+		description: 'There’s no shop at this address. Head back to Market Street to keep playing.',
+		home: 'Back to Market Street',
+	},
 	home: {
 		title: 'Retail Tycoon',
 		description: 'Run a kiosk, stock your shelves, set prices, and grow into a retail chain.',

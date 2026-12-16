@@ -63,21 +63,30 @@
 .languages,
 .accountActions {
 	display: flex;
-	flex-wrap: wrap;
 	gap: 0.375rem;
 	align-items: center;
-	justify-content: center;
 }
 
 .navigation {
 	column-gap: 0.875rem;
+	justify-content: flex-end;
+}
+
+.languages {
+	flex: 0 0 auto;
 }
 
 .viewerSlot {
-	display: grid;
-	place-items: start end;
-	inline-size: min(100%, 13rem);
+	--landing-account-width: 11rem;
+
+	display: flex;
+	justify-content: flex-end;
+	min-inline-size: var(--landing-account-width);
 	min-block-size: 2.75rem;
+}
+
+.viewerSlot:lang(ru) {
+	--landing-account-width: 13.75rem;
 }
 
 .language {
@@ -255,15 +264,23 @@
 		justify-content: center;
 	}
 
-	.header .navigation {
-		display: grid;
-		justify-items: center;
+	.navigation {
+		flex-wrap: wrap;
+		justify-content: center;
 		inline-size: 100%;
 	}
 
+	.viewerSlot,
+	.accountActions {
+		justify-content: center;
+	}
+
 	.viewerSlot {
-		justify-items: center;
-		inline-size: 100%;
+		max-inline-size: 100%;
+	}
+
+	.accountActions {
+		flex-wrap: wrap;
 	}
 }
 
@@ -297,6 +314,30 @@
 }
 
 @media (width <= 26rem) {
+	.navigation {
+		column-gap: 0.375rem;
+	}
+
+	.languages,
+	.accountActions {
+		gap: 0.25rem;
+	}
+
+	.viewerSlot {
+		min-inline-size: min(100%, 9.25rem);
+	}
+
+	.language {
+		min-inline-size: 2.75rem;
+	}
+
+	.language,
+	.accountActions > button,
+	.account summary {
+		padding-inline: 0.25rem;
+		font-size: 0.8125rem;
+	}
+
 	.edition {
 		min-block-size: 2lh;
 	}

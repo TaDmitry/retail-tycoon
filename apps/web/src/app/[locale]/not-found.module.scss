@@ -1,0 +1,118 @@
+.screen {
+	display: grid;
+	place-items: center;
+
+	min-block-size: 100dvh;
+	padding: var(--container-padding);
+
+	background-color: var(--color-background);
+	background-image:
+		linear-gradient(90deg, rgb(from var(--retail-ink) r g b / 6%) 1px, transparent 1px),
+		linear-gradient(rgb(from var(--retail-ink) r g b / 6%) 1px, transparent 1px);
+	background-size: 1.5rem 1.5rem;
+}
+
+.panel {
+	overflow: hidden;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+
+	inline-size: min(100%, 64rem);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+
+	background: var(--color-white);
+	box-shadow: var(--shadow-popover);
+}
+
+.copy {
+	display: grid;
+	gap: 0.75rem;
+	align-content: center;
+	justify-items: start;
+
+	min-inline-size: 0;
+	padding: clamp(1rem, 5vw, 3rem);
+
+	overflow-wrap: anywhere;
+}
+
+.brand {
+	display: flex;
+	gap: 0.5rem;
+	align-items: center;
+
+	margin: 0;
+
+	font-size: 0.75rem;
+	font-weight: 800;
+	text-transform: uppercase;
+	letter-spacing: 0.085em;
+
+	span {
+		display: grid;
+		flex: 0 0 auto;
+		place-items: center;
+
+		min-inline-size: 2.5rem;
+		min-block-size: 2.5rem;
+		border: 1px solid var(--retail-ink);
+		border-radius: var(--radius-xs);
+
+		color: var(--retail-ink);
+
+		background: var(--retail-gold);
+	}
+}
+
+.code {
+	margin: 0;
+
+	font-family: var(--font-heading);
+	font-size: clamp(3rem, 2rem + 4vw, 5.5rem);
+	font-weight: 800;
+	line-height: 1;
+	color: var(--color-accent);
+}
+
+.title {
+	margin: 0;
+
+	font-family: var(--font-heading);
+	font-size: clamp(1.5rem, 1.125rem + 1.7vw, 2.75rem);
+	line-height: 1.12;
+	text-align: start;
+}
+
+.description {
+	margin: 0;
+	color: var(--color-text-muted);
+}
+
+.home {
+	max-inline-size: 100%;
+	margin-block-start: 0.25rem;
+	color: var(--color-text-inverse);
+	background: var(--color-accent);
+
+	&:hover {
+		color: var(--color-text);
+	}
+}
+
+.illustration {
+	display: grid;
+	place-items: center;
+	min-inline-size: 0;
+	background: var(--retail-ink);
+
+	svg {
+		inline-size: 100%;
+	}
+}
+
+@media (width <= 43rem) {
+	.panel {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}

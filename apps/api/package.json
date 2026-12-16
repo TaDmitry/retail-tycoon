@@ -7,6 +7,7 @@
 	},
 	"scripts": {
 		"dev": "node --env-file-if-exists=.env.local node_modules/@nestjs/cli/bin/nest.js start --watch --no-shell",
+		"dev:stack": "pnpm run dev",
 		"build": "nest build",
 		"start": "node --env-file-if-exists=.env.local dist/src/main.js",
 		"typecheck": "tsc --noEmit",

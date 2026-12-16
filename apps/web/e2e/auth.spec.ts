@@ -98,9 +98,7 @@ test('registers in Russian, restores play intent, signs out and signs in again f
 	await expect(page).toHaveURL(/\/en$/u);
 });
 
-test('keeps guest choice available after a failed account check and retries the real endpoint', async ({
-	page,
-}) => {
+test('keeps account forms and guest play available after a session failure', async ({ page }) => {
 	const routePattern = '**/api/auth/session';
 	const retry = Promise.withResolvers<undefined>();
 	let checks = 0;
@@ -116,6 +114,14 @@ test('keeps guest choice available after a failed account check and retries the 
 	await page.goto('/en');
 	await expect(page.getByRole('status')).toHaveText('We couldn’t check your account.');
 	await expect(page.getByRole('button', { name: 'Play', exact: true })).toHaveCount(0);
+	const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+	for (const name of ['Sign in', 'Register']) {
+		const trigger = navigation.getByRole('button', { name, exact: true });
+		await trigger.press('Enter');
+		await expect(page.getByRole('dialog', { name })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(trigger).toBeFocused();
+	}
 	await page.getByRole('button', { name: 'Play without an account' }).press('Enter');
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByRole('button', { name: 'Play without an account' })).toBeVisible();

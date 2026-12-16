@@ -9,7 +9,7 @@
 	"packageManager": "pnpm@12.29.0",
 	"scripts": {
 		"prepare": "husky",
-		"dev": "pnpm --filter @retail-tycoon/web --filter @retail-tycoon/api run --parallel dev",
+		"dev": "pnpm --filter @retail-tycoon/web --filter @retail-tycoon/api run --parallel dev:stack",
 		"dev:web": "pnpm --filter @retail-tycoon/web dev",
 		"dev:api": "pnpm --filter @retail-tycoon/api dev",
 		"infra:up": "docker compose --env-file infra/.env.local -f infra/compose.dev.yaml up -d --wait",

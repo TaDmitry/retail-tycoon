@@ -1,6 +1,12 @@
 import type en from './en';
 
 export default {
+	notFound: {
+		title: 'Страница не найдена',
+		description:
+			'По этому адресу нет магазина. Вернитесь на Торговую улицу, чтобы продолжить игру.',
+		home: 'На Торговую улицу',
+	},
 	home: {
 		title: 'Retail Tycoon',
 		description:
