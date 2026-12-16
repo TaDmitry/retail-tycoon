@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -283,6 +284,28 @@ for (const mode of ['guest', 'account'] as const) {
 	);
 }
 
+const damagedSaveActions = {
+	guest: async (page: Page) => {
+		const readRaw = () => page.evaluate((key) => sessionStorage.getItem(key), slot);
+		const mismatchRaw = await readRaw();
+		assert.notEqual(mismatchRaw, null);
+		await page.reload();
+		const nextDay = button(page, 'Следующий день');
+		await nextDay.waitFor({ state: 'visible' });
+		assert(await nextDay.isDisabled(), 'The damaged guest save must open read-only');
+		const assertUnchanged = async () => {
+			assert.equal(await readRaw(), mismatchRaw);
+		};
+		await assertUnchanged();
+		return assertUnchanged;
+	},
+	account: async (page: Page) => {
+		await page.reload();
+		await button(page, 'Следующий день').click();
+		return () => Promise.resolve();
+	},
+};
+
 for (const mode of ['guest', 'account'] as const) {
 	test(
 		mode + ' records purchases, rent and personal withdrawals in the financial workspace',
@@ -390,18 +413,15 @@ for (const mode of ['guest', 'account'] as const) {
 					},
 				],
 			});
-			await page.reload();
-			await button(page, 'Следующий день').click();
-			await expect(page.getByRole('main').getByRole('alert')).toContainText(
-				'Сохранение расходится с журналом.'
-			);
+			const verifySave = await damagedSaveActions[mode](page);
+			const alerts = page.getByRole('main').getByRole('alert');
+			await expect(alerts.filter({ hasText: 'Сохранение расходится с журналом.' })).toBeVisible();
 			await button(page, 'Финансы').press('Enter');
 			await expect(page.getByText('В прохождении обнаружены расхождения.')).toBeVisible();
 			await expect(page.getByText('Фактически', { exact: true })).toBeVisible();
 			await expect(page.getByText('Разница', { exact: true })).toBeVisible();
-			await expect(page.getByRole('main').getByRole('alert')).toContainText(
-				'Финансовые итоги скрыты.'
-			);
+			await expect(alerts.filter({ hasText: 'Финансовые итоги скрыты.' })).toBeVisible();
+			await verifySave();
 			await expect(page.getByText('Текущие деньги и запасы', { exact: true })).toHaveCount(0);
 			await expect(page.getByText('Итоги за всё прохождение', { exact: true })).toHaveCount(0);
 			await expect(page.locator('summary').filter({ hasText: 'Оплата аренды' })).toBeVisible();
