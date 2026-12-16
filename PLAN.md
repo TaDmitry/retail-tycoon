@@ -616,8 +616,14 @@ E2E 38/38 на desktop и при 300 CSS px. PostgreSQL и E2E запускал�
 735 центов. Диагностика отказов тестовых команд выводит seed, день, ревизию, тип команды, точку,
 доступное место, деньги, резерв и параметры заказа.
 
-[AI-запись №013](docs/ai/008-stage-08/013-codex-deterministic-integration-tests.md) содержит запрос
-и доказательства hotfix.
+[Foundation CI №35](https://github.com/TaDmitry/retail-tycoon/actions/runs/49653447067) прошёл на
+`bfaafe4d783a60a0b98b8533ee5bf939b144c86f`. По сообщению пользователя, независимое ревью этого
+коммита согласовало фикстуры, регрессию вместимости, диагностику и аккаунтный E2E без блокирующих
+замечаний. По логам подтверждены PostgreSQL/HTTP 7/7 и production E2E 38/38.
+
+[AI-запись №013](docs/ai/008-stage-08/013-codex-deterministic-integration-tests.md) сохраняет
+фактический ответ и выводы ревью. Итоги интеграционных прогонов отражены в
+[PR №9](https://github.com/TaDmitry/retail-tycoon/pull/9).
 
 ## STAGE-09. Автоматизация
 

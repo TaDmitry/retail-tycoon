@@ -3,7 +3,8 @@
 [STAGE-08](../../../PLAN.md#детерминированность-postgresqlhttp-после-stage-08) · Codex ·
 `fix/deterministic-integration-tests` · 2026-12-16.
 
-Запись выборочная. Сохранены фактический запрос из вложения и ответ о локальных результатах.
+Запись выборочная. Сохранены фактический запрос, ответы о проверках и публикации, а также выдержка
+из подтверждения независимого ревью.
 
 ## Запрос пользователя
 
@@ -213,9 +214,51 @@
 <!-- prettier-ignore-end -->
 <!-- markdownlint-restore -->
 
+## Итоговый ответ инструмента
+
+<!-- markdownlint-capture -->
+<!-- markdownlint-disable -->
+<!-- prettier-ignore-start -->
+
+> Hotfix опубликован в Draft PR №9 на коммите `bfaafe4d783a60a0b98b8533ee5bf939b144c86f`. **Foundation CI №35 прошёл** на этом SHA: PostgreSQL/HTTP **7/7**, production E2E **38/38**. [Draft PR №9](https://github.com/TaDmitry/retail-tycoon/pull/9) · [Foundation CI №35](https://github.com/TaDmitry/retail-tycoon/actions/runs/49653447067)
+>
+> Причина воспроизведена через HTTP. Случайный seed менял остаток после продаж, а тест всегда заказывал 25 единиц хлеба. При 22 свободных местах API корректно возвращал `422 capacity`. Фактический seed упавшего CI неизвестен. Фикстура теперь задаёт seed до первой записи в журнале, а закупка учитывает остаток, вместимость и бюджет после резерва аренды. Отдельная регрессия проверяет, что отказ не меняет снимок и журнал, а заказ ровно на 22 единицы проходит.
+>
+> Аудит выявил вторую зависимость от случайного спроса в аккаунтном финансовом E2E: при воспроизводимом seed первый день даёт нулевые продажи и нулевой лимит вывода. Для этой фикстуры тоже зафиксирован seed. Правки ограничены тестами и документацией.
+>
+> **Локально прошли** десять последовательных запусков `test:db` по **7/7**, отдельная доменная проверка на **128 seed**, полный production E2E **38/38** на desktop и при 300 CSS px, `pnpm verify`, проверки документации, ссылок, секретов и diff, штатные Git hooks.
+>
+> История сбоя и результаты внесены в PLAN, запись №013 и AI-индекс. Рабочая директория чистая, STAGE-09 остаётся `TODO`. [PLAN.md](https://github.com/TaDmitry/retail-tycoon/blob/bfaafe4d783a60a0b98b8533ee5bf939b144c86f/PLAN.md#детерминированность-postgresqlhttp-после-stage-08) · [AI-запись №013](https://github.com/TaDmitry/retail-tycoon/blob/bfaafe4d783a60a0b98b8533ee5bf939b144c86f/docs/ai/008-stage-08/013-codex-deterministic-integration-tests.md)
+
+<!-- prettier-ignore-end -->
+<!-- markdownlint-restore -->
+
+## Подтверждение пользователя, выдержка
+
+<!-- markdownlint-capture -->
+<!-- markdownlint-disable -->
+<!-- prettier-ignore-start -->
+
+> Независимый Code Review коммита `bfaafe4d783a60a0b98b8533ee5bf939b144c86f` завершён.
+>
+> Блокирующих замечаний не обнаружено.
+>
+> Исправление тестовых фикстур, учёт вместимости и доступных средств, регрессионное покрытие, диагностика и изменения аккаунтного E2E согласованы.
+>
+> Foundation CI №35 успешно прошёл на актуальном SHA. Результаты PostgreSQL/HTTP 7/7 и production E2E 38/38 независимо подтверждены по логам GitHub Actions.
+>
+> Разрешаю окончательное завершение hotfix.
+
+<!-- prettier-ignore-end -->
+<!-- markdownlint-restore -->
+
 ## Пояснения редактора
 
 Аудит, воспроизведение и проверки описаны в
-[PLAN](../../../PLAN.md#детерминированность-postgresqlhttp-после-stage-08). Результат проверки
-опубликованного коммита указан в
-[Foundation CI ветки hotfix](https://github.com/TaDmitry/retail-tycoon/actions/workflows/foundation.yml?query=branch%3Afix%2Fdeterministic-integration-tests).
+[PLAN](../../../PLAN.md#детерминированность-postgresqlhttp-после-stage-08). По сообщению
+пользователя, независимое ревью `bfaafe4` согласовало фикстуры, учёт вместимости и доступных
+средств, регрессию, диагностику и аккаунтный E2E. Блокирующих замечаний не было. Ревью подтвердило
+PostgreSQL/HTTP 7/7 и production E2E 38/38 по логам
+[Foundation CI №35](https://github.com/TaDmitry/retail-tycoon/actions/runs/49653447067). Seed
+исходного падения CI №34 неизвестен. Слияние разрешено после успешной проверки актуального SHA
+[PR №9](https://github.com/TaDmitry/retail-tycoon/pull/9).
