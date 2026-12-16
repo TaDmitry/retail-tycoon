@@ -305,6 +305,19 @@ for (const mode of ['guest', 'account'] as const) {
 			await page.keyboard.press('Enter');
 			await expect(page.getByText('Unit price', { exact: true })).toBeVisible();
 			await expect(page.getByText('$9,600.00', { exact: true })).toBeVisible();
+			const aggregate = page
+				.locator('summary')
+				.filter({ hasText: 'Totals for all matching operations' });
+			const stockCost = aggregate
+				.locator('..')
+				.getByText('Stock purchases', { exact: true })
+				.locator('..');
+			await expect(stockCost).toBeHidden();
+			await aggregate.press('Enter');
+			await expect(stockCost).toBeVisible();
+			await expect(stockCost).toContainText('$100.00');
+			await aggregate.press('Enter');
+			await expect(stockCost).toBeHidden();
 			await button(page, 'Next day').click();
 			await expect(page.getByRole('heading', { name: 'Day report 1' })).toBeVisible();
 			await button(page, 'Finances').click();
@@ -705,9 +718,8 @@ test('shows only campaign rent in overview, development and finances', async ({
 
 	await game.advanceTo(365);
 	await button(page, 'Next day').press('Enter');
-	await expect(
-		page.getByText('Day 365 is complete. Free play is not available yet.')
-	).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Campaign outcome' })).toBeVisible();
+	await expect(button(page, 'Continue in free play')).toBeVisible();
 	await button(page, 'Overview').press('Enter');
 	await expect(payment.locator('..')).toContainText('No upcoming payment');
 	expect((await game.refresh()).outlets[0].rent.nextDay).toBe(390);
@@ -728,6 +740,9 @@ for (const mode of ['guest', 'account'] as const) {
 				forecastBasis,
 				adaptFromRevision,
 				forecasts,
+				economyVersion,
+				campaign,
+				freePlay,
 				opening: previous,
 				reports,
 				...legacy
@@ -756,7 +771,7 @@ for (const mode of ['guest', 'account'] as const) {
 			await page.reload();
 			await button(page, 'Finances').click();
 			await expect(
-				page.getByText('Verified from the recorded opening balance.', { exact: false })
+				page.getByRole('status').filter({ hasText: 'Verified from the recorded opening balance.' })
 			).toBeVisible();
 			await page
 				.getByRole('combobox', { name: 'Operation type', exact: true })

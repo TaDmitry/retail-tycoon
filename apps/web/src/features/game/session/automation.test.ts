@@ -208,7 +208,16 @@ it('uses a stable product order and the remaining shared cash, and continues pas
 it('sells receipts immediately and restores a V5 journal without restating prices, reports or effect IDs', () => {
 	const old = run();
 	const original = old.advance();
-	const { rules, adaptFromRevision, forecastBasis, forecasts, ...legacy } = snapshot(old.game);
+	const {
+		rules,
+		adaptFromRevision,
+		forecastBasis,
+		forecasts,
+		economyVersion,
+		campaign,
+		freePlay,
+		...legacy
+	} = snapshot(old.game);
 	const v5 = decodeGuest({ ...legacy, format: 5, operations: old.entries.map(entryCore) });
 	if (!v5) throw Error('Invalid V5');
 	expect(v5.game.rules).toEqual([]);
@@ -233,8 +242,11 @@ it('sells receipts immediately and restores a V5 journal without restating price
 	if (!guest) throw Error('Invalid V6');
 	expect(guest.game).toEqual(state.game);
 	expect(decodeGame(guest.game)).toEqual(state.game);
-	const { adaptationStart, adaptation, ...legacyResult } =
-		original.result as import('@retail-tycoon/game-core').DayEffect & { adaptationStart?: unknown };
+	const { economyStart, adaptationStart, adaptation, ...legacyResult } =
+		original.result as import('@retail-tycoon/game-core').DayEffect & {
+			adaptationStart?: unknown;
+			economyStart?: unknown;
+		};
 	expect(guest.commands[0]).toEqual({ ...original, result: legacyResult });
 	const { audit, commands } = reconcile(state.game, state.history);
 	expect(audit.status).toBe('balanced');

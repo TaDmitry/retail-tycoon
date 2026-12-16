@@ -190,6 +190,9 @@ it('earns both transitions from real trades and continues an intact V4 journal',
 		adaptFromRevision,
 		forecasts,
 		forecastBasis,
+		economyVersion,
+		freePlay,
+		campaign,
 		...old
 	} = snapshot(game);
 	const { openedDay, ...outlet } = first;

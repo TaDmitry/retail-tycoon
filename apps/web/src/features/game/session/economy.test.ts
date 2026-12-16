@@ -78,6 +78,9 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 		adaptFromRevision,
 		forecasts,
 		forecastBasis,
+		economyVersion,
+		freePlay,
+		campaign,
 		...legacy
 	} = start();
 	outlet.stock[0] = {

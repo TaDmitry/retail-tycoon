@@ -307,9 +307,17 @@ it('continues V6 without historical backfill and verifies the first non-day comm
 	const old = run();
 	old.post(bread);
 	old.day();
-	const { adaptFromRevision, forecastBasis, forecasts, ...snapshotV6 } = snapshot(old.game);
+	const {
+		adaptFromRevision,
+		forecastBasis,
+		forecasts,
+		economyVersion,
+		campaign,
+		freePlay,
+		...snapshotV6
+	} = snapshot(old.game);
 	const historyV6 = old.history.map((row) => {
-		const { adaptationStart, ...result } = row.result;
+		const { adaptationStart, economyStart, ...result } = row.result;
 		if (result.kind === 'advance') {
 			const { adaptation, ...oldDay } = result;
 			return { ...row, result: oldDay };

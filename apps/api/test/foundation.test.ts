@@ -1,15 +1,82 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createServer } from 'node:net';
+import { IncomingMessage } from 'node:http';
+import { createServer, Socket } from 'node:net';
 import { test } from 'node:test';
 
+import { BadRequestException } from '@nestjs/common';
+import { currentEconomyVersion, snapshot, version } from '@retail-tycoon/game-core';
+import type { Request } from 'express';
+import {
+	DummyDriver,
+	Kysely,
+	PostgresAdapter,
+	PostgresIntrospector,
+	PostgresQueryCompiler,
+} from 'kysely';
+
 import { createApplication } from '../src/bootstrap.js';
+import { AuthService } from '../src/modules/auth/auth.service.js';
+import { GameController } from '../src/modules/game/game.controller.js';
 import { loadConfig, loadDatabaseConfig } from '../src/platform/config/config.js';
-import { createDatabase } from '../src/platform/database/database.js';
+import { createDatabase, type Database } from '../src/platform/database/database.js';
 import { PlatformLogger } from '../src/platform/observability/platform-logger.js';
 import { testAuth } from './auth-config.js';
 
 const localUrl = 'postgresql://retail_runtime:local-fixture@127.0.0.1:55432/retail_tycoon';
+
+await test('starts and replaces an account save on the current economy without accepting a client override', async (context) => {
+	const db: Database = new Kysely({
+		dialect: {
+			createAdapter: () => new PostgresAdapter(),
+			createDriver: () => new DummyDriver(),
+			createIntrospector: (database) => new PostgresIntrospector(database),
+			createQueryCompiler: () => new PostgresQueryCompiler(),
+		},
+	});
+	context.after(() => db.destroy());
+	const id = '00000000-0000-4000-8000-000000000003';
+	const auth = new AuthService(db, testAuth);
+	context.mock.method(auth, 'requireOwner', () =>
+		Promise.resolve({ id, email: 'fixture@example.test', emailVerified: false })
+	);
+	const writes = context.mock.method(db.getExecutor(), 'executeQuery', () =>
+		Promise.resolve({ rows: [{ owner_id: id }] })
+	);
+	const headers = new Headers({
+		'X-Auth-Bridge': testAuth.bffSecret,
+		'Origin': testAuth.origin,
+		'Content-Type': 'application/json',
+	});
+	const socket = new Socket();
+	context.after(() => {
+		socket.destroy();
+	});
+	const request = Object.assign(new IncomingMessage(socket), {
+		method: 'POST',
+		get: (key: string) => headers.get(key) ?? undefined,
+	}) as Request;
+	const controller = new GameController(auth, db);
+	await assert.rejects(
+		controller.save(request, { kind: 'start', economyVersion: 1 }),
+		BadRequestException
+	);
+	const { game: created } = await controller.save(request, { kind: 'start' });
+	const { game: replaced } = await controller.save(request, {
+		kind: 'replace',
+		saveVersion: version(created),
+	});
+	assert.equal(created.economyVersion, currentEconomyVersion);
+	assert.equal(replaced.economyVersion, currentEconomyVersion);
+	assert.notEqual(replaced.id, created.id);
+	assert.deepEqual(
+		writes.mock.calls.map(({ arguments: [query] }) => query?.parameters),
+		[
+			[id, JSON.stringify(snapshot(created))],
+			[JSON.stringify(snapshot(replaced)), id, version(created)],
+		]
+	);
+});
 
 await test('accepts the dedicated local URL and rejects malformed ports and unsafe migration targets', () => {
 	assert.equal(loadConfig({ DATABASE_URL: localUrl }).port, 4100);
