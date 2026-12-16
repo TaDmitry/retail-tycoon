@@ -30,10 +30,3 @@ allowBuilds:
   '@swc/core@1.16.1': true
   fsevents@2.3.3: true
   sharp: false
-minimumReleaseAgeExclude:
-  # Exact versions selected for the dependency migration, covered by browser and unit checks.
-  - '@playwright/test@1.66.0'
-  - 'playwright@1.66.0'
-  - 'playwright-core@1.66.0'
-  - 'baseline-browser-mapping@2.11.44'
-  - 'jsdom@31.2.0'
