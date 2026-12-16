@@ -1,4 +1,10 @@
-import { catalog, type Operation, operationNames, sourceByType } from '@retail-tycoon/game-core';
+import {
+	catalog,
+	type Operation,
+	operationNames,
+	sourceByType,
+	supplierPrograms,
+} from '@retail-tycoon/game-core';
 import { type ReactNode, useEffect, useRef } from 'react';
 
 import type en from '@/shared/messages/en';
@@ -37,10 +43,17 @@ export function FinanceHistory({
 				const figures: [string, string | number][] = [
 					[copy.operationId, row.id],
 					[copy.orderNumber, row.order],
-					[copy.source, copy[row.source ?? sourceByType[row.type]]],
+					[
+						copy.source,
+						row.supplierId ? copy.supplier : copy[row.source ?? sourceByType[row.type]],
+					],
 					[copy.outlet, outlet],
 					[copy.cashDelta, money(cash)],
 				];
+				if (row.supplierId)
+					figures.push([copy.supplier, supplierPrograms[row.supplierId].name[language]]);
+				if (row.contractId)
+					figures.push([copy.supplierContractId, row.contractId], [copy.commandId, row.commandId]);
 				if (row.ruleId) figures.push([copy.ruleId, row.ruleId], [copy.commandId, row.commandId]);
 				if (row.quantity !== undefined) figures.push([copy.quantity, row.quantity]);
 				if (row.unitCents !== undefined) figures.push([copy.unitPrice, money(row.unitCents)]);
@@ -70,7 +83,11 @@ export function FinanceHistory({
 						>
 							<summary ref={row.id === linkedId ? linked : undefined}>
 								{copy.day} {row.day} · {title}
-								{row.source === 'automation' ? ' · ' + copy.automation : ''}
+								{row.source === 'automation'
+									? ' · ' + copy.automation
+									: row.supplierId
+										? ' · ' + copy.supplier
+										: ''}
 								{name ? ' · ' + name : ''}
 								{cash ? ' · ' + money(cash) : ''}
 							</summary>

@@ -1,4 +1,4 @@
-import { catalog, kioskCatalog } from './catalog.ts';
+import { economy, type EconomyVersion, legacyEconomyVersion } from './economy.ts';
 
 export interface Valuation {
 	quantity: number;
@@ -16,17 +16,15 @@ export interface Outlet {
 	stock: Stock[];
 }
 export type OutletType = 'kiosk' | 'store';
-export const outletRules = {
-	kiosk: { capacity: 500, traffic: 80, variation: 12, rent: 30_000, products: kioskCatalog },
-	store: { capacity: 1500, traffic: 180, variation: 27, rent: 90_000, products: catalog },
-} as const;
+export const outletRules = economy(legacyEconomyVersion).outlets;
 export const KIOSK_CAPACITY = outletRules.kiosk.capacity;
 
 export function createOutlet<T extends OutletType = 'kiosk'>(
 	id: number,
-	type = 'kiosk' as T
+	type = 'kiosk' as T,
+	version: EconomyVersion = legacyEconomyVersion
 ): Outlet & { type: T } {
-	const rules = outletRules[type];
+	const rules = economy(version).outlets[type];
 
 	return {
 		id,

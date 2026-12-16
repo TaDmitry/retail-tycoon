@@ -1,4 +1,4 @@
-import { catalog } from './catalog.ts';
+import { gameEconomy } from './economy.ts';
 import { availableBusiness, safe } from './finance.ts';
 import { isNatural, type Outlet, receiveStock, type Stock } from './inventory.ts';
 import type { Game, TradingOutlet } from './state.ts';
@@ -27,7 +27,7 @@ export function quote(
 	let total = 0n,
 		quantity = 0n;
 	for (const line of lines) {
-		const product = catalog.find((p) => p.id === line.productId);
+		const product = gameEconomy(game).catalog.find((p) => p.id === line.productId);
 		if (
 			!product ||
 			!outlet.stock.some((row) => row.productId === line.productId) ||

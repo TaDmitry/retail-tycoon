@@ -46,13 +46,15 @@ export function Inventory({
 		>
 			<Title
 				id='inventory-heading'
+				tabIndex={-1}
 				tag='h2'
 				align='Left'
 			>
 				{copy.inventory}
 			</Title>
 			<p>
-				{copy.outlet} · {copy.rented} · {copy.used} {used} / {outlet.capacity}
+				{copy.outlet} · {outlet.type === 'kiosk' ? copy.rented : copy.store} · {copy.used} {used} /{' '}
+				{outlet.capacity}
 			</p>
 			{used === 0 && <p>{copy.empty}</p>}
 			<div className={styles.filters}>

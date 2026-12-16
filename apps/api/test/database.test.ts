@@ -25,6 +25,7 @@ await test('applies migrations idempotently, limits runtime privileges and repor
 	assert(recorded.some((row) => row.name === '004_ledger'));
 	assert(recorded.some((row) => row.name === '005_finance'));
 	assert(recorded.some((row) => row.name === '006_progression'));
+	assert(recorded.some((row) => row.name === '007_campaign'));
 	const owner = await sql`
 		select has_schema_privilege('retail_tycoon', 'CREATE') as ddl,
 			has_table_privilege('retail_tycoon.ledger', 'UPDATE') as edit,

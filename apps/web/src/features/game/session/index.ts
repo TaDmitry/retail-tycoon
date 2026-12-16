@@ -1,11 +1,17 @@
 import {
 	type AdaptationFilter,
 	type AdaptationView,
+	type AdvanceCommand,
+	type AdvanceReceipt,
+	advanceReceipt,
 	type AutomationFilter,
 	type AutomationView,
 	type Command,
 	createGame,
+	currentEconomyVersion,
+	type Effect,
 	encodeGuest,
+	type Entry,
 	execute,
 	type Failure,
 	failures,
@@ -14,14 +20,18 @@ import {
 	FORMAT,
 	type Game,
 	inspectGuest,
+	isAdvanceReceipt,
 	isCommand,
 	isGame,
 	localAdaptation,
 	localAutomation,
 	localFinance,
+	localSupplies,
 	matches,
 	pack,
 	record,
+	type SupplyFilter,
+	type SupplyView,
 	version,
 } from '@retail-tycoon/game-core';
 
@@ -65,7 +75,7 @@ export function startGuest(expected: string | null) {
 	if (slot.kind === 'blocked') return 'blocked';
 	if (slot.raw !== expected) return 'changed';
 	try {
-		const game = createGame(crypto.randomUUID(), crypto.randomUUID());
+		const game = createGame(crypto.randomUUID(), crypto.randomUUID(), currentEconomyVersion);
 		sessionStorage.setItem(key, encodeGuest(game, []));
 		return 'ok';
 	} catch (error) {
@@ -107,23 +117,70 @@ export async function accountGame(
 
 export type ChangeResult =
 	{ game: Game } | { error: Failure | 'blocked' | 'quota' | 'expired' | 'network' | 'invalid' };
+type GuestResult = Extract<ChangeResult, { error: string }> | { game: Game; effect: Effect };
+
+interface AcceptedGuest {
+	intent: Command;
+	result: Effect;
+}
+
+interface GuestProgress {
+	raw: string;
+	game: Game;
+	entries: readonly Entry[];
+	accepted: Map<string, AcceptedGuest>;
+}
+
+interface GuestCursor {
+	progress?: GuestProgress;
+}
+
 export function playGuest(cmd: Command): ChangeResult {
+	const result = applyGuest(cmd);
+	return 'error' in result ? result : { game: result.game };
+}
+
+function applyGuest(cmd: Command, cursor?: GuestCursor): GuestResult {
+	const cached = cursor?.progress;
+	// An unsuccessful step must not leave a reusable in-memory cursor.
+	if (cursor) delete cursor.progress;
 	try {
 		if (!isCommand(cmd)) return { error: 'invalid' };
 		const raw = sessionStorage.getItem(key);
-		if (!raw) return { error: 'changed' };
-		const saved = inspectGuest(JSON.parse(raw), cmd.commandId);
+		if (!raw || (cached && cached.raw !== raw)) return { error: 'changed' };
+		const restored = cached ? undefined : inspectGuest(JSON.parse(raw), cmd.commandId);
+		const saved = cached ?? restored;
 		if (!saved) return { error: 'invalid' };
 		if (saved.game.id !== cmd.gameId) return { error: 'changed' };
-		if (saved.audit.status === 'mismatch') return { error: 'inconsistent' };
-		if (saved.prior) return matches(saved.prior, cmd) ? { game: saved.game } : { error: 'reuse' };
+		if (restored?.audit.status === 'mismatch') return { error: 'inconsistent' };
+		const previous =
+			cached?.accepted.get(cmd.commandId) ??
+			(restored?.prior
+				? restored.commands.find((entry) => entry.commandId === cmd.commandId)
+				: undefined);
+		if (restored?.prior && !previous) return { error: 'inconsistent' };
+		const accepted = cursor
+			? (cached?.accepted ??
+				new Map<string, AcceptedGuest>(restored?.commands.map((entry) => [entry.commandId, entry])))
+			: undefined;
+		if (previous) {
+			if (!matches(previous.intent, cmd)) return { error: 'reuse' };
+			if (cursor && accepted)
+				cursor.progress = { raw, game: saved.game, entries: saved.entries, accepted };
+			return { game: saved.game, effect: previous.result };
+		}
 		const result = execute(saved.game, cmd);
 		if ('error' in result) return result;
-		saved.entries.push(pack(cmd, result.effect));
-		const next = encodeGuest(result.game, saved.entries);
+		const packed = pack(cmd, result.effect);
+		const entries = [...saved.entries, packed];
+		const next = encodeGuest(result.game, entries);
 		if (sessionStorage.getItem(key) !== raw) return { error: 'changed' };
 		sessionStorage.setItem(key, next);
-		return { game: result.game };
+		if (cursor && accepted) {
+			accepted.set(cmd.commandId, { intent: { ...cmd }, result: result.effect });
+			cursor.progress = { raw: next, game: result.game, entries, accepted };
+		}
+		return { game: result.game, effect: result.effect };
 	} catch (error) {
 		return {
 			error:
@@ -165,11 +222,67 @@ export async function playAccount(cmd: Command): Promise<ChangeResult> {
 	return { error: 'network' };
 }
 
+export type AdvanceStepResult =
+	{ receipt: AdvanceReceipt } | Extract<ChangeResult, { error: string }>;
+
+/** Keep a verified guest cursor only for this explicit execution, never across reload or retry. */
+export function advanceSteps(mode: 'guest' | 'account', signal?: AbortSignal) {
+	if (mode === 'account') return (cmd: AdvanceCommand) => playAccountAdvance(cmd, signal);
+	const cursor: GuestCursor = {};
+	return (cmd: AdvanceCommand): Promise<AdvanceStepResult> => {
+		const result = applyGuest(cmd, cursor);
+		return Promise.resolve(
+			'error' in result
+				? result
+				: result.effect.kind !== 'advance'
+					? { error: 'inconsistent' }
+					: { receipt: advanceReceipt(result.game, cmd, result.effect) }
+		);
+	};
+}
+
+async function playAccountAdvance(
+	cmd: AdvanceCommand,
+	signal?: AbortSignal
+): Promise<AdvanceStepResult> {
+	try {
+		const response = await fetch('/api/v1/game/advance-step', {
+			method: 'POST',
+			cache: 'no-store',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(cmd),
+			signal,
+		});
+		if (response.status === 401) return { error: 'expired' };
+		if (response.status === 412) return { error: 'changed' };
+		const data: unknown = await response.json();
+		if (record(data)) {
+			if (response.status === 422) {
+				const failure = failures.find((item) => item === data.code);
+				if (failure) return { error: failure };
+			}
+			const receipt = data.receipt;
+			if (
+				response.ok &&
+				isAdvanceReceipt(receipt) &&
+				receipt.gameId === cmd.gameId &&
+				receipt.commandId === cmd.commandId &&
+				receipt.day === cmd.day &&
+				receipt.committedRevision === cmd.revision + 1
+			)
+				return { receipt };
+		}
+	} catch {
+		/* An uncertain result is retried with exactly the original command. */
+	}
+	return { error: 'network' };
+}
+
 async function readView<View extends { version: string }>(
-	path: 'finance' | 'automation' | 'adaptation',
+	path: 'finance' | 'automation' | 'adaptation' | 'supplies',
 	mode: 'guest' | 'account',
 	game: Game,
-	filter: FinanceFilter | AutomationFilter | AdaptationFilter,
+	filter: FinanceFilter | AutomationFilter | AdaptationFilter | SupplyFilter,
 	signal: AbortSignal,
 	project: (saved: NonNullable<ReturnType<typeof inspectGuest>>) => View
 ): Promise<View> {
@@ -224,5 +337,16 @@ export function readAdaptation(
 ): Promise<AdaptationView> {
 	return readView('adaptation', mode, game, filter, signal, (saved) =>
 		localAdaptation(saved.game, saved.commands, saved.audit, filter)
+	);
+}
+
+export function readSupplies(
+	mode: 'guest' | 'account',
+	game: Game,
+	filter: SupplyFilter,
+	signal: AbortSignal
+): Promise<SupplyView> {
+	return readView('supplies', mode, game, filter, signal, (saved) =>
+		localSupplies(saved.game, saved.commands, saved.audit, filter)
 	);
 }

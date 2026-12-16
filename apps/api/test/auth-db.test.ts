@@ -9,6 +9,7 @@ import {
 	type AutomationView,
 	availableBusiness,
 	type Command,
+	createGame,
 	defaultFilter,
 	developmentQuote,
 	execute,
@@ -16,10 +17,12 @@ import {
 	type FinanceView,
 	freeSpace,
 	type Game,
+	isAdvanceReceipt,
 	isGame,
 	localAdaptation,
 	localAutomation,
 	localFinance,
+	localSupplies,
 	outletRules,
 	reconcile,
 	reservedRent,
@@ -41,8 +44,11 @@ import { adaptationV6 } from './adaptation-v6.js';
 import { testAuth } from './auth-config.js';
 
 function withoutForecasts<
-	T extends Pick<Game, 'adaptFromRevision' | 'forecastBasis' | 'forecasts'>,
->({ adaptFromRevision, forecastBasis, forecasts, ...old }: T) {
+	T extends Pick<
+		Game,
+		'adaptFromRevision' | 'forecastBasis' | 'forecasts' | 'economyVersion' | 'freePlay' | 'campaign'
+	>,
+>({ adaptFromRevision, forecastBasis, forecasts, economyVersion, freePlay, campaign, ...old }: T) {
 	return old;
 }
 
@@ -227,7 +233,9 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	await sql`update retail_tycoon.game set state=${JSON.stringify(legacy)}::jsonb where owner_id=${initialOwner.id}`.execute(
 		migration
 	);
-	assert.deepEqual(await readGame(sessionCookie), original);
+	const oldInitial = await readGame(sessionCookie);
+	assert.deepEqual(withoutForecasts(oldInitial), withoutForecasts(original));
+	assert.equal(oldInitial.economyVersion, 1);
 	const unchanged = await sql<{
 		state: unknown;
 	}>`select state from retail_tycoon.game where owner_id=${initialOwner.id}`.execute(migration);
@@ -247,7 +255,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		);
 		assert.equal((await request(gamePath, { cookie: sessionCookie, body: replace })).status, 503);
 	});
-	assert.deepEqual(await readGame(sessionCookie), original);
+	assert.deepEqual(await readGame(sessionCookie), oldInitial);
 	await race(replace);
 	let next: Game = await readGame(sessionCookie);
 	assert.notEqual(next.id, original.id);
@@ -517,7 +525,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		// These two tests construct a pre-V7 journal from commands that have no adaptive settings
 		// or resets. Remove only V7 bookkeeping. Retain actual prices, reports and operation IDs.
 		await migration.transaction().execute(async (trx) => {
-			await sql`update retail_tycoon.ledger set result=result-'adaptationStart'-'adaptation'-'forecastEpoch'
+			await sql`update retail_tycoon.ledger set result=result-'adaptationStart'-'adaptation'-'forecastEpoch'-'economyStart'
 				where owner_id=${initialOwner.id} and game_id=${next.id}`.execute(trx);
 			await sql`update retail_tycoon.game set state=${JSON.stringify(state)}::jsonb
 				where owner_id=${initialOwner.id}`.execute(trx);
@@ -1527,6 +1535,283 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 				where owner_id=${initialOwner.id} and command_id=${day.commandId}`.execute(migration);
 			}
 			assert.deepEqual(await ledger(), rows);
+		}
+	);
+
+	await context.test(
+		'commits a compact batch step once and rejects a concurrent distinct step',
+		async () => {
+			const stepPath = gamePath + '/advance-step';
+			const advance = () =>
+				({ ...intent(next), outletId: null, kind: 'advance', day: next.day }) satisfies Command;
+			const step = (body: Command) => request(stepPath, { cookie: sessionCookie, body });
+			const before = next;
+			const cmd = advance();
+			assert.equal((await request(stepPath, { body: cmd })).status, 401);
+			assert.equal((await request(stepPath, { body: cmd, cookie: otherCookie })).status, 412);
+			const journalBefore = await ledger();
+			const same = await Promise.all([step(cmd), step(cmd)]);
+			assert(same.every((value) => value.status === 201));
+			const compact = (await same[0].json()) as { receipt: unknown };
+			assert(!Object.hasOwn(compact, 'game'));
+			assert(isAdvanceReceipt(compact.receipt));
+			assert.equal(compact.receipt.day, cmd.day);
+			assert.deepEqual(await same[1].json(), compact);
+			next = await readGame(sessionCookie);
+			assert.equal(next.day, before.day + 1);
+			assert.equal(next.revision, before.revision + 1);
+			assert.equal((await ledger()).length, journalBefore.length + 1);
+			assert.equal((await ledger()).at(-1)?.command_id, cmd.commandId);
+			assert.equal((await step({ ...cmd, day: cmd.day + 1 })).status, 422);
+			const nextCommand = advance();
+			const rivals = await Promise.all([
+				step(nextCommand),
+				step({ ...nextCommand, commandId: randomUUID() }),
+			]);
+			assert.deepEqual(rivals.map((response) => response.status).sort(), [201, 412]);
+			next = await readGame(sessionCookie);
+			assert.equal(next.day, before.day + 2);
+			assert.equal(next.revision, before.revision + 2);
+			const duplicate = await step(cmd);
+			assert.equal(duplicate.status, 201);
+			const retried = ((await duplicate.json()) as { receipt: unknown }).receipt;
+			assert(isAdvanceReceipt(retried));
+			assert.deepEqual(retried, {
+				...compact.receipt,
+				currentRevision: next.revision,
+				currentDay: next.day,
+				status: next.status,
+			});
+			assert.equal((await ledger()).length, journalBefore.length + 2);
+		}
+	);
+
+	await context.test(
+		'continues a genuine V7 terminal history past day 365 without changing the result',
+		async () => {
+			assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
+			const fresh = await readGame(sessionCookie);
+			let prior = createGame(fresh.id, legacyV2.seed, 1);
+			const history = [];
+			while (prior.status === 'active') {
+				const cmd = {
+					...intent(prior),
+					kind: 'advance',
+					outletId: null,
+					day: prior.day,
+				} satisfies Command;
+				const outcome = execute(prior, cmd);
+				assert('game' in outcome);
+				assert(!Object.hasOwn(outcome.effect, 'economyStart'));
+				history.push({
+					revision: outcome.game.revision,
+					command_id: cmd.commandId,
+					day: cmd.day,
+					kind: cmd.kind,
+					intent: cmd,
+					result: outcome.effect,
+				});
+				prior = outcome.game;
+			}
+			const { economyVersion, campaign, freePlay, ...original } = snapshot(prior);
+			assert(campaign?.result === 'lost');
+			const old = { ...original, format: 7 };
+			await writeSnapshot(old);
+			await sql`insert into retail_tycoon.ledger(owner_id,game_id,revision,command_id,day,outlet_id,kind,intent,result)
+			select ${initialOwner.id},${fresh.id},revision,command_id,day,null,kind,intent,result
+			from jsonb_to_recordset(${JSON.stringify(history)}::jsonb)
+			as entries(revision bigint,command_id uuid,day integer,kind text,intent jsonb,result jsonb)`.execute(
+				migration
+			);
+			next = await readGame(sessionCookie);
+			assert.equal(next.economyVersion, 1);
+			assert.deepEqual(next.campaign, campaign);
+			assert.deepEqual(await storedState(), old);
+			const baseline = await ledger();
+			const move = {
+				...intent(next),
+				kind: 'continue-free-play',
+				outletId: null,
+			} satisfies Command;
+			await accept(move);
+			assert.equal(next.day, 366);
+			assert.equal(next.freePlay, true);
+			assert.deepEqual(next.campaign, campaign);
+			const closing = {
+				...intent(next),
+				kind: 'advance',
+				outletId: null,
+				day: 366,
+			} satisfies Command;
+			await accept(closing);
+			assert.equal(next.day, 367);
+			assert.deepEqual(next.campaign, campaign);
+			const view = await finance({ from: 366, to: 366 });
+			assert.equal(view.audit.status, 'balanced');
+			assert.equal(view.count, 1);
+			assert.equal(view.operations[0]?.day, 366);
+			assert.deepEqual((await ledger()).slice(0, baseline.length), baseline);
+			await restart();
+			assert.deepEqual(await readGame(sessionCookie), next);
+			assert.deepEqual(await (await post(move)).json(), { game: next });
+		}
+	);
+
+	await context.test(
+		'delivers supplier orders before automation, rolls back atomically and preserves skipped history',
+		async () => {
+			assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
+			const fresh = await readGame(sessionCookie);
+			await writeSnapshot({ ...snapshot(fresh), seed: legacyV2.seed });
+			next = await readGame(sessionCookie);
+			const before = next;
+			await accept({ ...intent(next), kind: 'supply-contract', productId: 'bread', quantity: 75 });
+			await accept({ ...intent(next), kind: 'supply-contract', productId: 'bun', quantity: 1 });
+			await accept({ ...intent(next), kind: 'supply-contract', productId: 'milk', quantity: 500 });
+			await accept({
+				...intent(next),
+				kind: 'rule',
+				productId: 'bread',
+				quantity: 100,
+				threshold: 30,
+				coverageDays: 3,
+				mode: 'adaptive',
+				maxUnitCents: null,
+				maxBudgetCents: null,
+				enabled: true,
+			});
+			assert.equal(next.businessCents, before.businessCents);
+			assert.deepEqual(next.outlets, before.outlets);
+			const path = (filter: { scope: string; result: string; page: number }) =>
+				gamePath +
+				'/supplies?' +
+				new URLSearchParams({
+					version: version(next),
+					scope: filter.scope,
+					result: filter.result,
+					page: String(filter.page),
+				}).toString();
+			const query = { scope: '1', result: 'all', page: 1 };
+			assert.equal((await request(path(query))).status, 401);
+			assert.equal((await request(path(query), { cookie: otherCookie })).status, 412);
+			const advance = () =>
+				({ ...intent(next), kind: 'advance', day: next.day, outletId: null }) satisfies Command;
+			while (next.day < 4) await accept(advance());
+			const fourth = advance();
+			await rollback(fourth);
+			await accept(fourth);
+			const report = next.reports.at(-1);
+			assert(report);
+			assert.equal(report.supplierSpendCents, 6800);
+			assert(
+				report.automation?.items.some(
+					([outlet, product, , reason]) =>
+						outlet === 1 && product === 'bread' && reason === 'threshold'
+				)
+			);
+			const exact = await finance({ query: fourth.commandId + ':-80' });
+			assert.equal(exact.count, 1);
+			const purchase = exact.operations[0];
+			assert(purchase);
+			assert.equal(purchase.type, 'buy');
+			assert.equal(purchase.source, 'contract');
+			assert.equal(purchase.productId, 'bread');
+			assert.equal(purchase.quantity, 75);
+			assert.equal(purchase.unitCents, 90);
+			assert.equal(purchase.outflow, 6750);
+			assert.equal(purchase.inventoryCents, 6750);
+			assert.equal(exact.filtered?.net, '0');
+			assert.deepEqual(await (await post(fourth)).json(), { game: next });
+			while (next.day < 6) await accept(advance());
+			const sixth = advance();
+			await accept(sixth);
+			assert(
+				!(await finance({ query: sixth.commandId, type: 'buy' })).operations.some(
+					(row) => row.productId === 'milk'
+				)
+			);
+			const fill = freeSpace(next.outlets[0]) - 25;
+			assert(fill > 0);
+			await accept({
+				...intent(next),
+				kind: 'buy',
+				lines: [{ productId: 'rice', quantity: fill, unitCents: 150 }],
+			});
+			const seventh = advance();
+			await accept(seventh);
+			assert.equal((await finance({ query: seventh.commandId + ':-80' })).count, 0);
+			assert.deepEqual(
+				(await finance({ query: seventh.commandId + ':-79' })).operations.map((row) => [
+					row.source,
+					row.productId,
+					row.quantity,
+				]),
+				[['contract', 'bun', 1]]
+			);
+			const dayBeforeCancel = next;
+			const cancelled = {
+				...intent(next),
+				kind: 'cancel-supply',
+				productId: 'milk',
+			} satisfies Command;
+			await accept(cancelled);
+			assert.equal(next.businessCents, dayBeforeCancel.businessCents);
+			assert.deepEqual(next.outlets, dayBeforeCancel.outlets);
+			assert.deepEqual(next.reports, dayBeforeCancel.reports);
+			assert.equal((await finance({ query: cancelled.commandId })).count, 0);
+			const rows = await ledger();
+			const replay = reconcile(
+				next,
+				rows.map((row) => ({ ...row, commandId: row.command_id, outletId: row.outlet_id }))
+			);
+			assert.equal(replay.audit.status, 'balanced');
+			const sqlView = await finance({ query: 'bread', scope: 1 });
+			assert.deepEqual(
+				sqlView,
+				localFinance(next, replay.commands, replay.audit, {
+					...defaultFilter,
+					query: 'bread',
+					scope: 1,
+				})
+			);
+			const response = await request(path({ ...query, result: 'skipped' }), {
+				cookie: sessionCookie,
+			});
+			assert.equal(response.status, 200);
+			const skipped = localSupplies(next, replay.commands, replay.audit, {
+				scope: 1,
+				result: 'skipped',
+				page: 1,
+			});
+			assert.deepEqual(await response.json(), skipped);
+			assert.equal(skipped.count, 2);
+			assert.deepEqual(
+				skipped.entries.map((row) => [row.day, row.productId, row.reason, row.operationId]),
+				[
+					[7, 'bread', 'capacity', null],
+					[6, 'milk', 'capacity', null],
+				]
+			);
+			const purchased = localSupplies(next, replay.commands, replay.audit, {
+				scope: 1,
+				result: 'purchased',
+				page: 1,
+			});
+			assert.equal(purchased.count, 3);
+			assert.equal(purchased.entries[0]?.operationId, seventh.commandId + ':-79');
+			assert.deepEqual(
+				await (
+					await request(path({ ...query, result: 'purchased' }), { cookie: sessionCookie })
+				).json(),
+				purchased
+			);
+			await restart();
+			assert.deepEqual(await readGame(sessionCookie), next);
+			assert.deepEqual(await ledger(), rows);
+			assert.deepEqual(
+				(await finance({ query: fourth.commandId + ':-80' })).operations,
+				exact.operations
+			);
 		}
 	);
 

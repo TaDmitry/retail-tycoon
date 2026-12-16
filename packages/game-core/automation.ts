@@ -1,4 +1,4 @@
-import { catalog } from './catalog.ts';
+import { gameEconomy } from './economy.ts';
 import { safe } from './finance.ts';
 import { forecastOrder, validCoverage } from './forecast.ts';
 import { isNatural, type Outlet } from './inventory.ts';
@@ -200,7 +200,7 @@ export function replenish(initial: Game, quotes?: readonly number[]) {
 		const item = outlet?.stock.find((row) => row.productId === productId);
 		const unitCents: unknown = quotes
 			? quotes[index]
-			: catalog.find((product) => product.id === productId)?.costCents;
+			: gameEconomy(game).catalog.find((product) => product.id === productId)?.costCents;
 		if (!outlet || !item || !isNatural(unitCents) || !unitCents)
 			throw new RangeError('Invalid rule input');
 		const stockBefore = item.quantity;

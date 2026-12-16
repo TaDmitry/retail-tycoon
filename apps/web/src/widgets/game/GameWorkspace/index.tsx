@@ -5,9 +5,11 @@ import {
 	type Command,
 	type FinanceFilter,
 	type Game,
+	gameEconomy,
 	type Intent,
 	matches,
 } from '@retail-tycoon/game-core';
+import clsx from 'clsx';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
@@ -21,8 +23,11 @@ import type en from '@/shared/messages/en';
 import { Button, LinkButton, Progress } from '@/shared/ui';
 
 import { Automation } from './Automation';
+import { BulkAdvance } from './BulkAdvance';
+import { CampaignSummary } from './CampaignSummary';
 import { Journal, Kiosk } from './Day';
 import { Finance } from './Finance';
+import { FirstDayGuide, readGuidePreference, saveGuidePreference } from './FirstDayGuide';
 import styles from './GameWorkspace.module.scss';
 import { Inventory } from './Inventory';
 import { moneyFormatter } from './money';
@@ -46,8 +51,15 @@ export function GameWorkspace({
 		'overview' | 'inventory' | 'purchases' | 'journal' | 'finances' | 'progression' | 'automation'
 	>('overview');
 	const [selectedDay, setSelectedDay] = useState<number>();
+	const [guideHidden, setGuideHidden] = useState(readGuidePreference);
+	const [priceVisited, setPriceVisited] = useState<string>();
+	const focusPanel = useRef<string | null>(null);
 	const [linkedPurchase, setLinkedPurchase] = useState<FinanceFilter>();
 	const [game, setGame] = useState<Game | null>();
+	const [loadIssue, setLoadIssue] = useState<
+		'empty' | 'blocked' | 'invalid' | 'incompatible' | 'network'
+	>();
+	const [loadAttempt, reloadSave] = useState(0);
 	const [selected, selectOutlet] = useState<{ gameId: string; outletId: number }>();
 	const outlet =
 		game?.outlets.find((item) => selected?.gameId === game.id && item.id === selected.outletId) ??
@@ -61,31 +73,47 @@ export function GameWorkspace({
 		async function load() {
 			if (mode === 'guest') {
 				const slot = readGuest();
-				return slot.kind === 'saved' ? slot.game : null;
+				return slot.kind === 'saved' ? { game: slot.game } : { game: null, issue: slot.kind };
 			}
-			return accountGame(undefined, controller.signal);
+			const value = await accountGame(undefined, controller.signal);
+			return { game: value, issue: value ? undefined : ('empty' as const) };
 		}
 		load()
-			.then(setGame)
+			.then(({ game: loaded, issue }) => {
+				if (!controller.signal.aborted) {
+					setLoadIssue(issue);
+					setGame(loaded);
+				}
+			})
 			.catch(() => {
-				if (!controller.signal.aborted) setGame(null);
+				if (!controller.signal.aborted) {
+					setLoadIssue('network');
+					setGame(null);
+				}
 			});
 		return () => {
 			controller.abort();
 			window.removeEventListener('pageshow', restore);
 		};
-	}, [mode]);
+	}, [mode, loadAttempt]);
+	useEffect(() => {
+		const heading = focusPanel.current;
+		if (!heading) return;
+		focusPanel.current = null;
+		document.getElementById(heading)?.focus();
+	}, [section, selectedDay]);
 	const nextRentDay = game && outlet ? campaignRentDay(game, outlet.rent) : null;
 	const labels = copy.game;
 	const money = moneyFormatter(locale);
 	const [busy, setBusy] = useState(false);
+	const [bulkNeedsReload, setBulkNeedsReload] = useState(false);
 	const [error, setError] = useState<Extract<ChangeResult, { error: string }>['error']>();
 	const [lastAction, setLastAction] = useState<Intent['kind']>();
 	const [success, setSuccess] = useState<Intent['kind']>();
 	const pending = useRef(false);
 	const last = useRef<Command | null>(null);
 	const controls: Controls = {
-		busy: busy || game?.status !== 'active',
+		busy: busy || bulkNeedsReload || game?.status !== 'active',
 		pending: busy,
 		clear() {
 			setError(undefined);
@@ -105,7 +133,13 @@ export function GameWorkspace({
 			</div>
 		) : null,
 		submit(intent, done) {
-			if (pending.current || game?.status !== 'active') return;
+			if (pending.current || bulkNeedsReload || !game) return;
+			if (
+				intent.kind === 'continue-free-play'
+					? game.status !== 'complete' || game.freePlay
+					: game.status !== 'active'
+			)
+				return;
 			pending.current = true;
 			setLastAction(intent.kind);
 			setBusy(true);
@@ -115,7 +149,9 @@ export function GameWorkspace({
 				gameId: game.id,
 				revision: game.revision,
 				outletId:
-					intent.kind === 'withdraw' || intent.kind === 'advance'
+					intent.kind === 'withdraw' ||
+					intent.kind === 'advance' ||
+					intent.kind === 'continue-free-play'
 						? null
 						: intent.kind === 'open'
 							? 2
@@ -152,6 +188,33 @@ export function GameWorkspace({
 				});
 		},
 	};
+	const firstDay = game?.reports.length === 0;
+	function viewPurchase(filter: FinanceFilter) {
+		controls.clear();
+		setLinkedPurchase(filter);
+		setSection('finances');
+	}
+	const guideDestination =
+		!firstDay || guideHidden
+			? undefined
+			: outlet?.stock.some(({ quantity }) => quantity > 0)
+				? priceVisited === game.id
+					? 'day'
+					: 'inventory'
+				: 'purchases';
+	function showGuide(visible: boolean) {
+		setGuideHidden(!visible);
+		saveGuidePreference(!visible);
+	}
+	function closeDay() {
+		if (!game) return;
+		controls.submit({ kind: 'advance', day: game.day }, () => {
+			if (firstDay) showGuide(false);
+			focusPanel.current = 'day-report-title';
+			setSelectedDay(game.day);
+			setSection('journal');
+		});
+	}
 	return (
 		<div className={styles.shell}>
 			<header className={styles.header}>
@@ -172,13 +235,19 @@ export function GameWorkspace({
 					<>
 						<div className={styles.toolbar}>
 							<strong>{mode === 'guest' ? labels.guestMode : labels.accountMode}</strong>
-							<label>
-								{labels.day} {game.day} {labels.of} {game.start.campaignDays}
-								<Progress
-									value={game.day}
-									max={game.start.campaignDays}
-								/>
-							</label>
+							{game.freePlay ? (
+								<strong>
+									{labels.ending.freePlay} · {labels.day} {game.day}
+								</strong>
+							) : (
+								<label>
+									{labels.day} {game.day} {labels.of} {game.start.campaignDays}
+									<Progress
+										value={game.day}
+										max={game.start.campaignDays}
+									/>
+								</label>
+							)}
 							<p>
 								{labels.balance} · <strong>{money(game.businessCents)}</strong>
 							</p>
@@ -186,19 +255,86 @@ export function GameWorkspace({
 								<strong>{game.status === 'bankrupt' ? labels.bankrupt : labels.finished}</strong>
 							) : (
 								<Button
-									className={styles.primary}
-									disabled={busy}
+									className={clsx(styles.primary, guideDestination === 'day' && styles.guideTarget)}
+									disabled={controls.busy}
 									text={busy && lastAction === 'advance' ? labels.running : labels.nextDay}
-									onClick={() => {
-										controls.submit({ kind: 'advance', day: game.day }, () => {
-											setSelectedDay(game.day);
-											setSection('journal');
-										});
-									}}
+									onClick={closeDay}
 								/>
 							)}
 						</div>
-						{lastAction === 'advance' && controls.feedback}
+						{(lastAction === 'advance' || lastAction === 'continue-free-play') && controls.feedback}
+						{bulkNeedsReload && (
+							<div role='alert'>
+								{labels.bulk.reloadRequired}{' '}
+								<Button
+									text={labels.reload}
+									onClick={() => {
+										window.location.reload();
+									}}
+								/>
+							</div>
+						)}
+						<BulkAdvance
+							key={mode + ':' + game.id}
+							mode={mode}
+							game={game}
+							copy={labels}
+							locale={locale}
+							disabled={busy || bulkNeedsReload}
+							begin={(recovery) => {
+								if (pending.current || bulkNeedsReload || (!recovery && game.status !== 'active'))
+									return false;
+								pending.current = true;
+								controls.clear();
+								setBusy(true);
+								return true;
+							}}
+							finish={async (signal, refresh) => {
+								const stillInGame = () => !signal.aborted;
+								try {
+									if (!refresh || !stillInGame()) return;
+									const slot = mode === 'guest' ? readGuest() : null;
+									const latest =
+										mode === 'account'
+											? await accountGame(undefined, signal)
+											: slot?.kind === 'saved'
+												? slot.game
+												: null;
+									if (!stillInGame()) return;
+									if (latest?.id !== game.id) throw new Error('Save unavailable');
+									if (firstDay && latest.reports.length) showGuide(false);
+									setGame((current) =>
+										current?.id === latest.id && current.revision <= latest.revision
+											? latest
+											: current
+									);
+								} catch {
+									if (!signal.aborted) {
+										setBulkNeedsReload(true);
+									}
+								} finally {
+									pending.current = false;
+									if (!signal.aborted) setBusy(false);
+								}
+							}}
+							viewDays={(day) => {
+								controls.clear();
+								focusPanel.current = 'day-report-title';
+								setSelectedDay(day);
+								setSection('journal');
+							}}
+						/>
+						<CampaignSummary
+							key={game.id}
+							game={game}
+							mode={mode}
+							copy={labels}
+							locale={locale}
+							disabled={busy || bulkNeedsReload}
+							continueGame={() => {
+								controls.submit({ kind: 'continue-free-play' });
+							}}
+						/>
 						{game.outlets.length > 1 && (
 							<div className={styles.filters}>
 								<label>
@@ -243,12 +379,19 @@ export function GameWorkspace({
 							).map((item) => (
 								<Button
 									key={item}
-									className={item === 'automation' ? styles.automationTab : undefined}
+									className={
+										item === 'automation'
+											? styles.automationTab
+											: item === guideDestination
+												? styles.guideTarget
+												: undefined
+									}
 									text={labels[item]}
-									disabled={busy || (game.status !== 'active' && item === 'purchases')}
+									disabled={busy}
 									aria-pressed={section === item}
 									onClick={() => {
 										controls.clear();
+										if (item === 'inventory') setPriceVisited(game.id);
 										setSection(item);
 										setSelectedDay(undefined);
 										setLinkedPurchase(undefined);
@@ -258,7 +401,15 @@ export function GameWorkspace({
 						</nav>
 						{success && (
 							<strong role='status'>
-								{success === 'reset-adaptation' ? labels.adapt.resetDone : labels[success]}
+								{success === 'reset-adaptation'
+									? labels.adapt.resetDone
+									: success === 'continue-free-play'
+										? labels.ending.started
+										: success === 'supply-contract'
+											? labels.supply.created
+											: success === 'cancel-supply'
+												? labels.supply.cancelled
+												: labels[success]}
 							</strong>
 						)}
 						{section === 'automation' ? (
@@ -275,11 +426,7 @@ export function GameWorkspace({
 											? controls.feedback
 											: null,
 								}}
-								viewPurchase={(filter) => {
-									controls.clear();
-									setLinkedPurchase(filter);
-									setSection('finances');
-								}}
+								viewPurchase={viewPurchase}
 							/>
 						) : section === 'progression' ? (
 							<Progression
@@ -308,6 +455,8 @@ export function GameWorkspace({
 							/>
 						) : section === 'purchases' ? (
 							<Purchases
+								mode={mode}
+								viewPurchase={viewPurchase}
 								key={outlet.id}
 								outlet={outlet}
 								game={game}
@@ -329,8 +478,52 @@ export function GameWorkspace({
 									outlet={outlet}
 									game={game}
 									copy={labels}
+
 									locale={locale}
+									guide={
+										<FirstDayGuide
+											game={game}
+											outlet={outlet}
+											copy={labels}
+											visitedPrice={priceVisited === game.id}
+											disabled={busy || bulkNeedsReload}
+											hidden={guideHidden}
+											show={() => {
+												showGuide(true);
+											}}
+											hide={() => {
+												showGuide(false);
+											}}
+											act={(step) => {
+												if (step === 'day') {
+													closeDay();
+													return;
+												}
+												controls.clear();
+												if (step === 'stock') {
+													focusPanel.current = 'purchase-title';
+													setSection('purchases');
+												} else if (step === 'price') {
+													focusPanel.current = 'inventory-heading';
+													setPriceVisited(game.id);
+													setSection('inventory');
+												} else {
+													focusPanel.current = 'day-report-title';
+													setSelectedDay(undefined);
+													setSection('journal');
+												}
+											}}
+										/>
+									}
 								/>
+								{game.status === 'active' && !game.freePlay && (
+									<p>
+										<strong>
+											{labels.ending.target} · {money(gameEconomy(game).targetCapitalCents)}
+										</strong>{' '}
+										{labels.ending.targetHint}
+									</p>
+								)}
 								<dl className={styles.metrics}>
 									<div>
 										<dt>{labels.personal}</dt>
@@ -363,8 +556,29 @@ export function GameWorkspace({
 						)}
 						{mode === 'guest' && <p className={styles.status}>{labels.warning}</p>}
 					</>
+				) : game === undefined ? (
+					<p role='status'>{copy.wait}</p>
 				) : (
-					<p role='status'>{game === undefined ? copy.wait : labels.unavailable}</p>
+					<section
+						className={styles.sessionRecovery}
+						aria-labelledby='recovery-title'
+					>
+						<h2 id='recovery-title'>{labels.unavailable}</h2>
+						<p role={loadIssue === 'empty' ? 'status' : 'alert'}>
+							{loadIssue === 'empty'
+								? labels.shop.noSave
+								: loadIssue === 'network' || loadIssue === undefined
+									? labels.shop.loadError
+									: labels[loadIssue]}
+						</p>
+						<Button
+							text={labels.shop.retry}
+							onClick={() => {
+								setGame(undefined);
+								reloadSave((value) => value + 1);
+							}}
+						/>
+					</section>
 				)}
 			</main>
 		</div>

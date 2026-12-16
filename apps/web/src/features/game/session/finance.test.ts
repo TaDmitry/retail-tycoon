@@ -135,6 +135,9 @@ it('preserves sales on the bankruptcy day and leaves the failed payment outside 
 		adaptFromRevision,
 		forecasts,
 		forecastBasis,
+		economyVersion,
+		freePlay,
+		campaign,
 		...base
 	} = start();
 	outlet.stock[0] = { productId: 'bread', quantity: 20, totalCostCents: 2000, retailCents: 400 };
@@ -199,6 +202,9 @@ it('migrates V3 without retroactive rent or reserve and detects gaps, tampering 
 		adaptFromRevision,
 		forecasts,
 		forecastBasis,
+		economyVersion,
+		freePlay,
+		campaign,
 		...old
 	} = snapshot(legacy.game);
 	const v3 = { ...old, outlet, format: 3, operations: legacy.entries.map(entryCore) };
@@ -272,6 +278,9 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		adaptFromRevision,
 		forecastBasis,
 		forecasts,
+		economyVersion,
+		campaign,
+		freePlay,
 		opening,
 		reports,
 		...base
@@ -295,6 +304,9 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		adaptFromRevision: priorAdaptFromRevision,
 		forecastBasis: priorForecastBasis,
 		forecasts: priorForecasts,
+		economyVersion: priorEconomyVersion,
+		campaign: priorCampaign,
+		freePlay: priorFreePlay,
 		...prior
 	} = snapshot(old.game);
 	const v3 = { ...prior, format: 3, outlet, operations: old.entries.map(entryCore) };
@@ -315,6 +327,9 @@ it('preserves an old purchase that crossed the future reserve and leaves complet
 		adaptFromRevision: completeAdaptFromRevision,
 		forecastBasis: completeForecastBasis,
 		forecasts: completeForecasts,
+		economyVersion: completeEconomyVersion,
+		campaign: completeCampaign,
+		freePlay: completeFreePlay,
 		...complete
 	} = snapshot(year.game);
 	const {

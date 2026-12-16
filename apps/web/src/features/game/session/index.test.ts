@@ -115,6 +115,9 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 		adaptFromRevision,
 		forecastBasis,
 		forecasts,
+		economyVersion,
+		campaign,
+		freePlay,
 		...legacyBase
 	} = current;
 	const legacy = {
@@ -127,7 +130,7 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 	const raw = JSON.stringify(legacy);
 	sessionStorage.setItem('retail.guest', raw);
 	try {
-		expect(readGuest()).toEqual({ kind: 'saved', raw, game: current });
+		expect(readGuest()).toEqual({ kind: 'saved', raw, game: { ...current, economyVersion: 1 } });
 		expect(sessionStorage.getItem('retail.guest')).toBe(raw);
 		expect(decodeGame({ ...legacy, day: 2 })).toBeNull();
 		expect(decodeGame({ ...legacy, format: 9 })).toBeNull();

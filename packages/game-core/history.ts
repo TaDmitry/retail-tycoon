@@ -1,5 +1,6 @@
 import type { AutomationReason, AutomationRule } from './automation.ts';
 import { type Command, type Effect, execute, isCommand } from './commands.ts';
+import type { EconomyVersion } from './economy.ts';
 import { type RentPayment, rentTerms } from './finance.ts';
 import {
 	activateForecasts,
@@ -9,6 +10,7 @@ import {
 } from './forecast.ts';
 import type { DayEffect, Observation } from './simulation.ts';
 import { FORMAT, type Game, hydrate, matches, openingGame, record, snapshot } from './state.ts';
+import type { DeliveryReason, SupplyContract } from './suppliers.ts';
 
 // Run, day and revision are implicit in the opening position and ordered entries.
 type OutletEntry = [
@@ -37,6 +39,9 @@ type CompactCheck = [
 	],
 ];
 type CoreEntry =
+	| [id: string, kind: 'supply-contract', contract: SupplyContract]
+	| [id: string, kind: 'cancel-supply', outletId: number, productId: string, contractId: string]
+	| [id: string, kind: 'continue-free-play']
 	| [id: string, kind: 'reset-adaptation', outletId: number]
 	| [id: string, kind: 'rule', rule: AutomationRule]
 	| [
@@ -76,6 +81,14 @@ type CoreEntry =
 	  ];
 
 interface ForecastEvidence {
+	supplies?: [
+		contractId: string,
+		dueDay: number,
+		nextDay: number,
+		totalCents: number,
+		reason: DeliveryReason,
+	][];
+	economy?: EconomyVersion;
 	start?: ForecastStart;
 	day?: ForecastDay[];
 	epoch?: ForecastEpoch;
@@ -86,9 +99,11 @@ export type Entry =
 export function pack(cmd: Command, effect: Effect): Entry {
 	const core = packCore(cmd, effect);
 	const start = effect.adaptationStart;
+	const economy = effect.economyStart;
 	const day = effect.kind === 'advance' ? effect.adaptation : undefined;
+	const deliveries = effect.kind === 'advance' ? effect.deliveries : undefined;
 	const epoch = 'forecastEpoch' in effect ? effect.forecastEpoch : undefined;
-	return start || day || epoch
+	return start || day || epoch || economy || deliveries
 		? [
 				cmd.commandId,
 				'forecast',
@@ -97,6 +112,14 @@ export function pack(cmd: Command, effect: Effect): Entry {
 					...(start ? { start } : {}),
 					...(day ? { day } : {}),
 					...(epoch ? { epoch } : {}),
+					...(economy === undefined ? {} : { economy }),
+					...(deliveries
+						? {
+								supplies: deliveries.map(
+									(d) => [d.contractId, d.dueDay, d.nextDay, d.totalCents, d.reason] as const
+								),
+							}
+						: {}),
 				},
 			]
 		: core;
@@ -107,6 +130,12 @@ export function entryCore(entry: Entry) {
 }
 
 function packCore(cmd: Command, effect: Effect): CoreEntry {
+	if (cmd.kind === 'supply-contract' && effect.kind === cmd.kind)
+		return [cmd.commandId, cmd.kind, effect.contract];
+	if (cmd.kind === 'cancel-supply' && effect.kind === cmd.kind && cmd.outletId !== null)
+		return [cmd.commandId, cmd.kind, cmd.outletId, cmd.productId, effect.contractId];
+	if (cmd.kind === 'continue-free-play' && effect.kind === cmd.kind)
+		return [cmd.commandId, cmd.kind];
 	if (cmd.kind === 'advance' && effect.kind === 'advance') {
 		if (effect.outlets || effect.automation) {
 			const outlets = (effect.outlets ?? [{ report: effect.report, lines: effect.lines }]).map(
@@ -206,6 +235,14 @@ function unpack(game: Game, entry: CoreEntry): Command {
 		outletId: game.outlets[0].id,
 	};
 	switch (entry[1]) {
+		case 'supply-contract': {
+			const { outletId, productId, quantity } = entry[2];
+			return { ...common, kind: entry[1], outletId, productId, quantity };
+		}
+		case 'cancel-supply':
+			return { ...common, kind: entry[1], outletId: entry[2], productId: entry[3] };
+		case 'continue-free-play':
+			return { ...common, kind: entry[1], outletId: null };
 		case 'rule': {
 			const { ruleId, ...rule } = entry[2];
 			return { ...common, kind: 'rule', ...rule };
@@ -313,15 +350,20 @@ export function addDifference(
 	});
 }
 
-function compareGame(compare: Compare, rebuilt: Game, saved: Game) {
+function compareGame(compare: Compare, rebuilt: Game, saved: Game, legacyCompact: boolean) {
 	compare('revision', rebuilt.revision, saved.revision);
 	compare('day', rebuilt.day, saved.day);
 	compare('campaign', rebuilt.status, saved.status);
+	compare('freePlay', String(rebuilt.freePlay), String(saved.freePlay));
+	if (!legacyCompact && rebuilt.revision === saved.revision)
+		correction(compare, rebuilt.campaign, saved.campaign, 'campaignOutcome');
 	compare('businessCents', rebuilt.businessCents, saved.businessCents);
 	compare('personalCents', rebuilt.personalCents, saved.personalCents);
 	compare('stage', rebuilt.stage, saved.stage);
 	compare('expansionCents', rebuilt.expansionCents, saved.expansionCents);
 	correction(compare, rebuilt.rules, saved.rules, 'rules');
+	if (rebuilt.revision === saved.revision)
+		correction(compare, rebuilt.contracts, saved.contracts, 'contracts');
 	compare('adaptFromRevision', rebuilt.adaptFromRevision, saved.adaptFromRevision);
 	// Compare forecasts at the same revision; an invalid command already explains a shorter prefix.
 	if (rebuilt.revision === saved.revision)
@@ -441,7 +483,13 @@ function priceObservations(day: unknown, entry: CoreEntry, compact: boolean): nu
 	return day.quotes as number[];
 }
 
-function replay(saved: Game, history: readonly unknown[], compact: boolean, repeatId?: string) {
+function replay(
+	saved: Game,
+	history: readonly unknown[],
+	compact: boolean,
+	repeatId?: string,
+	legacyCompact = false
+) {
 	const differences: Difference[] = [];
 	const compare = comparisons(differences);
 	const commands: VerifiedCommand[] = [];
@@ -454,12 +502,18 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 		try {
 			const beforeComparison = differences.length;
 			if (rebuilt.revision === saved.rentFromRevision) {
-				compare('rentOpeningDay', rentTerms(rebuilt.day).firstDay, saved.outlets[0].rent.firstDay);
+				compare(
+					'rentOpeningDay',
+					rentTerms(rebuilt.day, rebuilt.economyVersion).firstDay,
+					saved.outlets[0].rent.firstDay
+				);
 			}
 			const entry = entryCore(raw as Entry);
 			const row = raw as JournalCommand;
 			const intent = compact ? unpack(rebuilt, entry) : row.intent;
 			if (!isCommand(intent)) throw new RangeError('Invalid command');
+			if (legacyCompact && (intent.kind === 'supply-contract' || intent.kind === 'cancel-supply'))
+				throw new RangeError('Unexpected supplier command in legacy save');
 			if (seen.has(intent.commandId)) {
 				compare('duplicate.' + seq, 'unique', intent.commandId);
 				break;
@@ -513,9 +567,13 @@ function replay(saved: Game, history: readonly unknown[], compact: boolean, repe
 	}
 	if (rebuilt.revision === saved.rentFromRevision) {
 		const nextDay = rebuilt.status === 'complete' ? rebuilt.day + 1 : rebuilt.day;
-		compare('rentOpeningDay', rentTerms(nextDay).firstDay, saved.outlets[0].rent.firstDay);
+		compare(
+			'rentOpeningDay',
+			rentTerms(nextDay, rebuilt.economyVersion).firstDay,
+			saved.outlets[0].rent.firstDay
+		);
 	}
-	compareGame(compare, rebuilt, saved);
+	compareGame(compare, rebuilt, saved, legacyCompact);
 	if (!compact) correction(compare, rebuilt.reports, saved.reports, 'reports');
 	const audit: Reconciliation = {
 		status: differences.length ? 'mismatch' : saved.opening ? 'limited' : 'balanced',
@@ -540,6 +598,7 @@ export function inspectGuest(value: unknown, repeatId?: string) {
 	}
 	if (
 		(value.format !== FORMAT &&
+			value.format !== 7 &&
 			value.format !== 6 &&
 			value.format !== 5 &&
 			value.format !== 4 &&
@@ -549,8 +608,16 @@ export function inspectGuest(value: unknown, repeatId?: string) {
 		return null;
 	const game = hydrate(state, [], false);
 	if (!game) return null;
-	const result = replay(game, operations, true, repeatId);
-	return { ...result, game: { ...game, reports: result.rebuilt.reports } };
+	const legacyCompact = value.format !== FORMAT;
+	const result = replay(game, operations, true, repeatId, legacyCompact);
+	return {
+		...result,
+		game: {
+			...game,
+			reports: result.rebuilt.reports,
+			...(legacyCompact ? { campaign: result.rebuilt.campaign } : {}),
+		},
+	};
 }
 export function decodeGuest(value: unknown, repeatId?: string) {
 	const saved = inspectGuest(value, repeatId);

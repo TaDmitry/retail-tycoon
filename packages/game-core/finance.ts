@@ -1,4 +1,5 @@
-import { outletRules, type Stock } from './inventory.ts';
+import { economy, type EconomyVersion, legacyEconomyVersion } from './economy.ts';
+import type { Stock } from './inventory.ts';
 import type { Game } from './state.ts';
 
 export function safe(value: bigint) {
@@ -18,8 +19,8 @@ export function profit(revenueCents: number, costCents: number, operatingCents =
 	return { grossCents, netCents: safe(BigInt(grossCents) - BigInt(operatingCents)) };
 }
 
-export const RENT_CENTS = outletRules.kiosk.rent;
-export const RENT_PERIOD = 30;
+export const RENT_CENTS = economy(legacyEconomyVersion).outlets.kiosk.rent;
+export const RENT_PERIOD = economy(legacyEconomyVersion).rentPeriod;
 export interface RentTerms {
 	amountCents: number;
 	period: number;
@@ -31,15 +32,21 @@ export interface RentPayment {
 	balanceCents: number;
 	status: 'paid' | 'unpaid';
 }
-export function rentTerms(day: number): RentTerms {
-	const due = Math.ceil(day / RENT_PERIOD) * RENT_PERIOD;
-	return { amountCents: RENT_CENTS, period: RENT_PERIOD, firstDay: due, nextDay: due };
+export function rentTerms(day: number, version: EconomyVersion = legacyEconomyVersion): RentTerms {
+	const { rentPeriod: period, outlets } = economy(version);
+	const due = Math.ceil(day / period) * period;
+	return { amountCents: outlets.kiosk.rent, period, firstDay: due, nextDay: due };
 }
-export function campaignRentDay(game: Pick<Game, 'start' | 'status'>, rent: RentTerms) {
-	return game.status === 'active' && rent.nextDay <= game.start.campaignDays ? rent.nextDay : null;
+export function campaignRentDay(
+	game: Pick<Game, 'start' | 'status' | 'freePlay'>,
+	rent: RentTerms
+) {
+	return game.status === 'active' && (game.freePlay || rent.nextDay <= game.start.campaignDays)
+		? rent.nextDay
+		: null;
 }
 
-export function reservedRent(game: Pick<Game, 'outlets' | 'start' | 'status'>) {
+export function reservedRent(game: Pick<Game, 'outlets' | 'start' | 'status' | 'freePlay'>) {
 	return game.outlets.reduce(
 		(total, { rent }) => total + (campaignRentDay(game, rent) === null ? 0 : rent.amountCents),
 		0
