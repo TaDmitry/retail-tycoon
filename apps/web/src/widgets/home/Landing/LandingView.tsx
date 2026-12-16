@@ -71,7 +71,8 @@ export function LandingView({
 	const [logoutPending, setLogoutPending] = useState(false);
 	const [logoutError, setLogoutError] = useState(false);
 	const checkRequest = useRef<AbortController | null>(null);
-	const logoutRequest = useRef(false);
+	const logoutRequest = useRef<AbortController | null>(null);
+	const gameRequest = useRef<AbortController | null>(null);
 	const nextFocus = useRef<'home' | 'play' | 'guest' | null>(null);
 	const primaryRef = useRef<HTMLButtonElement>(null);
 	const signInRef = useRef<HTMLButtonElement>(null);
@@ -86,9 +87,13 @@ export function LandingView({
 			const controller = new AbortController();
 			checkRequest.current = controller;
 			const { signal } = controller;
-			checkLanding(reader ?? sessionReader(signal, setViewer, known), (next) => {
-				if (!signal.aborted) setState(next);
-			}).catch(() => {
+			checkLanding(
+				reader ?? sessionReader(signal, setViewer, known),
+				(next) => {
+					if (!signal.aborted) setState(next);
+				},
+				signal
+			).catch(() => {
 				if (!signal.aborted) setState({ kind: 'viewer-error' });
 			});
 		},
@@ -101,9 +106,32 @@ export function LandingView({
 		const timer = setTimeout(() => {
 			refreshViewer();
 		}, 0);
+		function cancelActions() {
+			gameRequest.current?.abort();
+			gameRequest.current = null;
+			logoutRequest.current?.abort();
+			logoutRequest.current = null;
+		}
+		function restore(event: PageTransitionEvent) {
+			if (!event.persisted) return;
+			clearTimeout(timer);
+			cancelActions();
+			// Returning from play restores the same document, including its navigation latch.
+			nextFocus.current = null;
+			setDialog(null);
+			setGamePending(false);
+			setAuthPending(false);
+			setLogoutPending(false);
+			setLogoutError(false);
+			setViewer(null);
+			refreshViewer();
+		}
+		window.addEventListener('pageshow', restore);
 		return () => {
 			clearTimeout(timer);
+			window.removeEventListener('pageshow', restore);
 			checkRequest.current?.abort();
+			cancelActions();
 		};
 	}, [live, refreshViewer]);
 
@@ -164,21 +192,25 @@ export function LandingView({
 	}
 
 	async function logout() {
-		if (logoutRequest.current || gamePending) return;
-		logoutRequest.current = true;
+		if (logoutRequest.current || gameRequest.current) return;
+		const controller = new AbortController();
+		logoutRequest.current = controller;
 		setLogoutPending(true);
 		setLogoutError(false);
 		try {
-			await accountRequest('logout');
+			await accountRequest('logout', undefined, controller.signal);
+			if (controller.signal.aborted) return;
 			nextFocus.current = 'guest';
 			checkRequest.current?.abort();
 			setViewer(null);
 			setState({ kind: 'guest' });
 		} catch {
-			setLogoutError(true);
+			if (!controller.signal.aborted) setLogoutError(true);
 		} finally {
-			logoutRequest.current = false;
-			setLogoutPending(false);
+			if (logoutRequest.current === controller) {
+				logoutRequest.current = null;
+				setLogoutPending(false);
+			}
 		}
 	}
 
@@ -188,20 +220,31 @@ export function LandingView({
 			onGameRequest(request);
 			return;
 		}
-		if (request.kind === 'start-guest' || gamePending || logoutRequest.current) return;
+		if (gameRequest.current || logoutRequest.current || request.kind === 'start-guest') return;
+		if (
+			request.kind === 'start'
+				? state.kind !== 'empty'
+				: state.kind !== 'saved' || request.saveVersion !== state.saveVersion
+		)
+			return;
+		const controller = new AbortController();
+		gameRequest.current = controller;
 		setGamePending(true);
-		accountGame(request)
+		accountGame(request, controller.signal)
 			.then(() => {
-				window.location.assign('?game=account');
+				if (gameRequest.current === controller) window.location.assign('?game=account');
 			})
 			.catch(() => {
+				if (gameRequest.current !== controller) return;
+				gameRequest.current = null;
 				setGamePending(false);
 				setState({ kind: 'save-error' });
 			});
 	}
 
 	function activatePrimary(event: MouseEvent<HTMLButtonElement>) {
-		if (gamePending || logoutPending) return;
+		if (checking || gameRequest.current || logoutRequest.current || (failed && !reader && !live))
+			return;
 		switch (state.kind) {
 			case 'guest':
 				setDialog({ kind: 'play', opener: event.currentTarget });
@@ -238,43 +281,45 @@ export function LandingView({
 					className={styles.navigation}
 				>
 					{languages}
-					{state.kind === 'guest' && (
-						<div className={styles.accountActions}>
-							<Button
-								ref={signInRef}
-								text={copy.signIn}
-								aria-haspopup={live ? 'dialog' : undefined}
-								onClick={(event) => {
-									requestAuth('signIn', 'home', event.currentTarget);
-								}}
-							/>
-							<Button
-								text={copy.register}
-								className={styles.registration}
-								aria-haspopup={live ? 'dialog' : undefined}
-								onClick={(event) => {
-									requestAuth('register', 'home', event.currentTarget);
-								}}
-							/>
-						</div>
-					)}
-					{viewer && (
-						<details className={styles.account}>
-							<summary ref={accountSummaryRef}>{copy.account}</summary>
-							<p>{viewer.email}</p>
-							<Button
-								text={copy.signOut}
-								aria-disabled={logoutPending || gamePending || undefined}
-								onClick={() => {
-									logout().catch(() => {
-										setLogoutError(true);
-									});
-								}}
-							/>
-							{logoutPending && <p role='status'>{copy.auth.signingOut}</p>}
-							{logoutError && <p role='alert'>{copy.auth.logoutFailed}</p>}
-						</details>
-					)}
+					<div className={styles.viewerSlot}>
+						{state.kind === 'guest' && (
+							<div className={styles.accountActions}>
+								<Button
+									ref={signInRef}
+									text={copy.signIn}
+									aria-haspopup={live ? 'dialog' : undefined}
+									onClick={(event) => {
+										requestAuth('signIn', 'home', event.currentTarget);
+									}}
+								/>
+								<Button
+									text={copy.register}
+									className={styles.registration}
+									aria-haspopup={live ? 'dialog' : undefined}
+									onClick={(event) => {
+										requestAuth('register', 'home', event.currentTarget);
+									}}
+								/>
+							</div>
+						)}
+						{viewer && (
+							<details className={styles.account}>
+								<summary ref={accountSummaryRef}>{copy.account}</summary>
+								<p>{viewer.email}</p>
+								<Button
+									text={copy.signOut}
+									aria-disabled={logoutPending || gamePending || undefined}
+									onClick={() => {
+										logout().catch(() => {
+											setLogoutError(true);
+										});
+									}}
+								/>
+								{logoutPending && <p role='status'>{copy.auth.signingOut}</p>}
+								{logoutError && <p role='alert'>{copy.auth.logoutFailed}</p>}
+							</details>
+						)}
+					</div>
 				</nav>
 			</header>
 
@@ -285,7 +330,7 @@ export function LandingView({
 						<Button
 							ref={primaryRef}
 							className={styles.primary}
-							text={copy[primaryLabels[state.kind]]}
+							text={gamePending ? copy.wait : copy[primaryLabels[state.kind]]}
 							aria-disabled={
 								gamePending || logoutPending || checking || (failed && !reader && !live)
 									? true
@@ -294,35 +339,38 @@ export function LandingView({
 							aria-haspopup={state.kind === 'guest' ? 'dialog' : undefined}
 							onClick={activatePrimary}
 						/>
-						{live && (state.kind === 'viewer-error' || state.kind === 'checking-viewer') && (
-							<Button
-								text={copy.playAsGuest}
-								aria-haspopup='dialog'
-								onClick={(event) => {
-									setDialog({ kind: 'play', opener: event.currentTarget });
-								}}
-							/>
-						)}
-						{state.kind === 'saved' && (
-							<Button
-								text={copy.newGame}
-								disabled={gamePending || logoutPending}
-								aria-haspopup='dialog'
-								onClick={(event) => {
-									setDialog({
-										kind: 'reset',
-										saveVersion: state.saveVersion,
-										opener: event.currentTarget,
-									});
-								}}
-							/>
-						)}
-					</div>
-					<div
-						className={styles.status}
-						role='status'
-					>
-						{gamePending ? copy.wait : status}
+						<div className={styles.actionSupport}>
+							<div
+								className={styles.status}
+								role='status'
+							>
+								{gamePending ? copy.wait : status}
+							</div>
+							{live && state.kind === 'viewer-error' && (
+								<Button
+									text={copy.playAsGuest}
+									aria-haspopup='dialog'
+									onClick={(event) => {
+										setDialog({ kind: 'play', opener: event.currentTarget });
+									}}
+								/>
+							)}
+							{state.kind === 'saved' && (
+								<Button
+									text={copy.newGame}
+									disabled={gamePending || logoutPending}
+									aria-haspopup='dialog'
+									onClick={(event) => {
+										if (gameRequest.current || logoutRequest.current) return;
+										setDialog({
+											kind: 'reset',
+											saveVersion: state.saveVersion,
+											opener: event.currentTarget,
+										});
+									}}
+								/>
+							)}
+						</div>
 					</div>
 				</div>
 				<figure className={styles.poster}>

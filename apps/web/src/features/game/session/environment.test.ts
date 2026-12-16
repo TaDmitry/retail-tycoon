@@ -2,6 +2,7 @@ import {
 	activeAd,
 	type Command,
 	createGame,
+	currentEconomyVersion,
 	decodeGuest,
 	type Entry,
 	execute,
@@ -69,7 +70,7 @@ function play(initial: Game) {
 
 it('rejects ads outside the profile, the outlet or the rent reserve without mutating money', () => {
 	const fresh = createGame(id, seed);
-	expect(fresh.economyVersion).toBe(3);
+	expect(fresh.economyVersion).toBe(currentEconomyVersion);
 	const run = play(fresh);
 	expect(execute(fresh, run.command(advertise, 2))).toEqual({ error: 'product' });
 	expect(execute({ ...fresh, businessCents: 39000 }, run.command(advertise))).toEqual({

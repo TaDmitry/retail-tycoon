@@ -48,6 +48,7 @@ function Terms({
 	const text = copy.supply;
 	return (
 		<Figures
+			rows
 			items={[
 				[text.supplier, supplierPrograms[quote.supplierId].name[lang]],
 				[text.interval, quote.intervalDays],

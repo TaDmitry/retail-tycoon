@@ -5,8 +5,10 @@ import {
 	economy,
 	type EconomyVersion,
 	environmentEconomyVersion,
+	hasEnvironmentEconomy,
 	isEconomyVersion,
 	legacyEconomyVersion,
+	marketEconomyVersion,
 	maxGameDay,
 } from './economy.ts';
 import { type RentTerms, rentTerms } from './finance.ts';
@@ -26,7 +28,7 @@ import { type SupplyContract, validContracts } from './suppliers.ts';
 import { matches, record, uuid } from './validation.ts';
 
 export { matches, record, uuid } from './validation.ts';
-export const FORMAT = 9;
+export const FORMAT = 10;
 type Start = ReturnType<typeof economy>['start'];
 
 interface Opening {
@@ -180,9 +182,14 @@ function validOutlet(
 
 export function decodeGame(value: unknown, verify = true): Game | null {
 	if (!record(value)) return null;
+	if (value.format === 9) {
+		if (value.economyVersion === marketEconomyVersion) return null;
+		return decodeGame({ ...value, format: FORMAT }, verify);
+	}
 	if (value.format === 8) {
 		if (
 			value.economyVersion === environmentEconomyVersion ||
+			value.economyVersion === marketEconomyVersion ||
 			Object.hasOwn(value, 'marketingCents') ||
 			Object.hasOwn(value, 'campaigns')
 		)
@@ -312,7 +319,7 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 	)
 		return null;
 	if (
-		economyVersion !== environmentEconomyVersion &&
+		!hasEnvironmentEconomy(economyVersion) &&
 		(snapshot.marketingCents !== 0 ||
 			snapshot.campaigns !== undefined ||
 			snapshot.reports.some(
@@ -421,6 +428,7 @@ export function hydrate(state: unknown, reports: unknown, verify = true) {
 	if (!record(state) || !Array.isArray(reports) || Object.hasOwn(state, 'reports')) return null;
 	if (
 		state.format === FORMAT ||
+		state.format === 9 ||
 		state.format === 8 ||
 		state.format === 7 ||
 		state.format === 6 ||

@@ -428,20 +428,20 @@ it('replays snapshots, epochs, adaptive decisions and samples rather than trusti
 	expect(decodeGuest(JSON.parse(encodeGuest(game, removed)))).toBeNull();
 });
 
-it('does not update forecasts on an idempotent retry or keep partial effects from an invalid day', () => {
+it('does not update forecasts on an idempotent retry or keep partial effects from an invalid day', async () => {
 	const start = fresh();
 	sessionStorage.setItem('retail.guest', encodeGuest(start, []));
 	try {
 		const setup = command(start, { ...bread, mode: 'adaptive', coverageDays: 3 }, 1);
-		const result = playGuest(setup);
+		const result = await playGuest(setup);
 		if ('error' in result) throw Error(result.error);
 		const { game } = result;
 		const adv = command(game, { kind: 'advance', day: 1 }, null);
-		const day = playGuest(adv);
+		const day = await playGuest(adv);
 		const bytes = sessionStorage.getItem('retail.guest');
 		if ('error' in day) throw Error(day.error);
 		expect(current(day.game).count).toBe(1);
-		expect(playGuest(adv)).toEqual(day);
+		expect(await playGuest(adv)).toEqual(day);
 		expect(sessionStorage.getItem('retail.guest')).toBe(bytes);
 		const before = structuredClone(game);
 		expect(execute(game, adv, fakeDemand(game, -1, 0))).toEqual({ error: 'overflow' });

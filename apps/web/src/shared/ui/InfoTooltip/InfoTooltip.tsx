@@ -62,7 +62,8 @@ export function InfoTooltip({ ariaLabel, content, className }: InfoTooltipProps)
 		getClientSnapshot,
 		getServerSnapshot
 	);
-	const [isOpen, setIsOpen] = useState(false);
+	const [portalTarget, setPortalTarget] = useState<Element | null>(null);
+	const isOpen = portalTarget !== null;
 	const supportsPopover = isMounted && typeof HTMLDivElement.prototype.showPopover === 'function';
 
 	const cancelScheduledClose = useCallback(() => {
@@ -77,20 +78,22 @@ export function InfoTooltip({ ariaLabel, content, className }: InfoTooltipProps)
 	const closeTooltip = useCallback(() => {
 		cancelScheduledClose();
 		isPinnedRef.current = false;
-		setIsOpen(false);
+		setPortalTarget(null);
 	}, [cancelScheduledClose]);
 	const closeTooltipFromEffect = useEffectEvent(closeTooltip);
 
 	const openTooltip = useCallback(() => {
 		cancelScheduledClose();
-		setIsOpen(true);
+		setPortalTarget(
+			triggerRef.current?.closest('[role="dialog"][aria-modal="true"]') ?? document.body
+		);
 	}, [cancelScheduledClose]);
 
 	const scheduleClose = useCallback(() => {
 		cancelScheduledClose();
 		closeTimerRef.current = window.setTimeout(() => {
 			closeTimerRef.current = undefined;
-			setIsOpen(false);
+			setPortalTarget(null);
 		}, HOVER_CLOSE_DELAY_MS);
 	}, [cancelScheduledClose]);
 
@@ -123,21 +126,23 @@ export function InfoTooltip({ ariaLabel, content, className }: InfoTooltipProps)
 				return;
 			}
 
+			// Dismiss this overlay before a containing dialog handles the same Escape.
+			event.preventDefault();
 			event.stopPropagation();
 			closeTooltipFromEffect();
 
-			if (document.activeElement !== triggerRef.current) {
+			if (tooltipRef.current?.contains(document.activeElement)) {
 				ignoreNextFocusRef.current = true;
 				triggerRef.current?.focus({ preventScroll: true });
 			}
 		};
 
 		document.addEventListener('pointerdown', handleDocumentPointerDown);
-		document.addEventListener('keydown', handleDocumentKeyDown);
+		document.addEventListener('keydown', handleDocumentKeyDown, true);
 
 		return () => {
 			document.removeEventListener('pointerdown', handleDocumentPointerDown);
-			document.removeEventListener('keydown', handleDocumentKeyDown);
+			document.removeEventListener('keydown', handleDocumentKeyDown, true);
 		};
 	}, [isOpen]);
 
@@ -158,13 +163,13 @@ export function InfoTooltip({ ariaLabel, content, className }: InfoTooltipProps)
 
 		if (isPinnedRef.current) {
 			isPinnedRef.current = false;
-			setIsOpen(false);
+			setPortalTarget(null);
 
 			return;
 		}
 
 		isPinnedRef.current = true;
-		setIsOpen(true);
+		openTooltip();
 	};
 
 	const handleTriggerFocus = () => {
@@ -200,7 +205,7 @@ export function InfoTooltip({ ariaLabel, content, className }: InfoTooltipProps)
 	};
 
 	const tooltip =
-		isMounted && isOpen
+		isMounted && portalTarget
 			? createPortal(
 					<div
 						ref={tooltipRef}
@@ -215,7 +220,7 @@ export function InfoTooltip({ ariaLabel, content, className }: InfoTooltipProps)
 					>
 						{content}
 					</div>,
-					document.body
+					portalTarget
 				)
 			: null;
 
@@ -226,11 +231,9 @@ export function InfoTooltip({ ariaLabel, content, className }: InfoTooltipProps)
 				type='button'
 				className={clsx(styles.trigger, className)}
 				aria-label={ariaLabel}
-				aria-controls={tooltipId}
+				aria-controls={isOpen ? tooltipId : undefined}
 				aria-describedby={isOpen ? tooltipId : undefined}
 				aria-expanded={isOpen}
-				popoverTarget={tooltipId}
-				popoverTargetAction='toggle'
 				onMouseEnter={openTooltip}
 				onMouseLeave={handleTriggerMouseLeave}
 				onFocus={handleTriggerFocus}
@@ -240,7 +243,7 @@ export function InfoTooltip({ ariaLabel, content, className }: InfoTooltipProps)
 			>
 				<Icon
 					icon='InfoCircle'
-					size={18}
+					size={20}
 					decorative
 				/>
 			</button>

@@ -2,9 +2,9 @@ import {
 	activeAd,
 	availableBusiness,
 	defaultFilter,
-	environmentEconomyVersion,
 	type FinanceFilter,
 	type Game,
+	hasEnvironmentEconomy,
 	type MarketingOfferId,
 	marketingOffers,
 	type TradingOutlet,
@@ -52,7 +52,7 @@ export function Marketing({
 	const active = activeAd(game, outlet.id);
 	const remaining = active ? Math.max(0, active.endDay - (game.reports.at(-1)?.day ?? 0)) : 0;
 	const terms = review ? marketingOffers[review.offerId] : undefined;
-	const unavailable = game.economyVersion !== environmentEconomyVersion;
+	const unavailable = !hasEnvironmentEconomy(game.economyVersion);
 	const startDay = game.day;
 	const close = () => {
 		setReview(undefined);
@@ -133,7 +133,7 @@ export function Marketing({
 						>
 							<h3 id='campaign-offers-title'>{text.offers}</h3>
 							<p>{text.trafficNote}</p>
-							<ul className={styles.items}>
+							<ul className={styles.offerGrid}>
 								{offers.map((offerId, index) => {
 									const offer = marketingOffers[offerId];
 									const offerTitleId = 'campaign-offer-' + offerId;
@@ -151,10 +151,11 @@ export function Marketing({
 											<p className={styles.eyebrow}>{String(index + 1).padStart(2, '0')}</p>
 											<h4 id={offerTitleId}>{offer.name[lang]}</h4>
 											<Figures
+												rows
 												items={[
+													[text.price, money(offer.costCents)],
 													[text.traffic, boost(offer.boostBps)],
 													[text.duration, offer.durationDays],
-													[text.price, money(offer.costCents)],
 												]}
 											/>
 											{block && <p id={'campaign-block-' + offerId}>{block}</p>}

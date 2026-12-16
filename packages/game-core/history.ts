@@ -635,6 +635,7 @@ export function inspectGuest(value: unknown, repeatId?: string) {
 	}
 	if (
 		(value.format !== FORMAT &&
+			value.format !== 9 &&
 			value.format !== 8 &&
 			value.format !== 7 &&
 			value.format !== 6 &&
@@ -646,7 +647,7 @@ export function inspectGuest(value: unknown, repeatId?: string) {
 		return null;
 	const game = hydrate(state, [], false);
 	if (!game) return null;
-	const legacyCompact = value.format !== FORMAT && value.format !== 8;
+	const legacyCompact = value.format !== FORMAT && value.format !== 9 && value.format !== 8;
 	const result = replay(game, operations, true, repeatId, legacyCompact);
 	return {
 		...result,

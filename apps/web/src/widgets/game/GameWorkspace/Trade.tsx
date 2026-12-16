@@ -307,7 +307,9 @@ export function PriceEditor({
 	controls,
 	product,
 	row,
-}: TradeProps & { product: Product; row: Stock }) {
+	referenceCents,
+	suggestedCents,
+}: TradeProps & { product: Product; row: Stock; referenceCents: number; suggestedCents?: number }) {
 	const [value, setValue] = useState<string | null>(null);
 	const money = moneyFormatter(locale);
 	const average = averageCostCents(row);
@@ -315,6 +317,8 @@ export function PriceEditor({
 	const title = copy.edit + ' · ' + name;
 	const cents = parseCents(value ?? '');
 	const valid = cents > 0 && cents <= MAX_PRICE_CENTS;
+	const inputPrice = (amount: number) =>
+		(amount / 100).toFixed(2).replace('.', locale === 'ru' ? ',' : '.');
 	const metrics = valid ? priceMetrics(row, cents) : null;
 	const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
 	const close = () => {
@@ -329,7 +333,7 @@ export function PriceEditor({
 				disabled={controls.busy}
 				onClick={() => {
 					controls.clear();
-					setValue((row.retailCents / 100).toFixed(2).replace('.', locale === 'ru' ? ',' : '.'));
+					setValue(inputPrice(row.retailCents));
 				}}
 			/>
 			{value !== null && (
@@ -356,7 +360,8 @@ export function PriceEditor({
 					>
 						<h2>{title}</h2>
 						<span>
-							{copy.market} · {money(product.marketCents)}
+							{suggestedCents === undefined ? copy.market : copy.marketCycle.reference} ·{' '}
+							{money(referenceCents)}
 						</span>
 						<span>
 							{copy.retail} · {money(row.retailCents)}
@@ -376,6 +381,22 @@ export function PriceEditor({
 								setValue(event.currentTarget.value);
 							}}
 						/>
+						{suggestedCents !== undefined && (
+							<div className={styles.featurePaper}>
+								<p>
+									{copy.marketCycle.suggestion} · <strong>{money(suggestedCents)}</strong>
+								</p>
+								<p>{copy.marketCycle.disclaimer}</p>
+								<Button
+									text={copy.marketCycle.use}
+									disabled={controls.busy}
+									onClick={() => {
+										controls.clear();
+										setValue(inputPrice(suggestedCents));
+									}}
+								/>
+							</div>
+						)}
 						<span>
 							{copy.markup} ·{' '}
 							{typeof metrics?.markup !== 'number' ? '–' : percent.format(metrics.markup)}

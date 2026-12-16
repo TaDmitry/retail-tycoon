@@ -68,7 +68,7 @@ it('validates whole units, preserves the last safe cent and excludes disabled pa
 	await user.click(submit);
 	expect(await screen.findByText(copy.game.rule)).toBeVisible();
 	expect(opener).toHaveFocus();
-	expect(readGuest()).toMatchObject({
+	expect(await readGuest()).toMatchObject({
 		game: {
 			day: 1,
 			revision: 2,
@@ -139,7 +139,7 @@ it('allows an adaptive rule with no fixed draft and keeps a fixed quantity for s
 	expect(within(dialog).getByText(/0 × \$1\.00 = \$0\.00/u)).toBeVisible();
 	await user.click(submit);
 	expect(await screen.findByText(copy.game.rule)).toBeVisible();
-	expect(readGuest()).toMatchObject({
+	expect(await readGuest()).toMatchObject({
 		game: { rules: [{ mode: 'adaptive', quantity: 1, coverageDays: 3 }] },
 	});
 	await user.click(screen.getByRole('button', { name: 'Edit rule · Bread' }));

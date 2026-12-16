@@ -70,6 +70,9 @@ export function GameWorkspace({
 		'empty' | 'blocked' | 'invalid' | 'incompatible' | 'network'
 	>();
 	const [loadAttempt, reloadSave] = useState(0);
+	const [guestInconsistent, setGuestInconsistent] = useState(false);
+	const [guestPressure, setGuestPressure] = useState(false);
+	const lifetime = useRef<AbortSignal | null>(null);
 	const [selected, selectOutlet] = useState<{ gameId: string; outletId: number }>();
 	const outlet =
 		game?.outlets.find((item) => selected?.gameId === game.id && item.id === selected.outletId) ??
@@ -80,18 +83,27 @@ export function GameWorkspace({
 		}
 		window.addEventListener('pageshow', restore);
 		const controller = new AbortController();
+		lifetime.current = controller.signal;
 		async function load() {
 			if (mode === 'guest') {
-				const slot = readGuest();
-				return slot.kind === 'saved' ? { game: slot.game } : { game: null, issue: slot.kind };
+				const slot = await readGuest();
+				return slot.kind === 'saved'
+					? {
+							game: slot.game,
+							inconsistent: slot.inconsistent === true,
+							pressure: slot.guestPressure === true,
+						}
+					: { game: null, issue: slot.kind };
 			}
 			const value = await accountGame(undefined, controller.signal);
 			return { game: value, issue: value ? undefined : ('empty' as const) };
 		}
 		load()
-			.then(({ game: loaded, issue }) => {
+			.then(({ game: loaded, issue, inconsistent, pressure }) => {
 				if (!controller.signal.aborted) {
 					setLoadIssue(issue);
+					setGuestInconsistent(inconsistent === true);
+					setGuestPressure(pressure === true);
 					setGame(loaded);
 				}
 			})
@@ -123,7 +135,7 @@ export function GameWorkspace({
 	const pending = useRef(false);
 	const last = useRef<Command | null>(null);
 	const controls: Controls = {
-		busy: busy || bulkNeedsReload || game?.status !== 'active',
+		busy: busy || bulkNeedsReload || guestInconsistent || game?.status !== 'active',
 		pending: busy,
 		clear() {
 			setError(undefined);
@@ -143,7 +155,16 @@ export function GameWorkspace({
 			</div>
 		) : null,
 		submit(intent, done) {
-			if (pending.current || bulkNeedsReload || !game) return;
+			const signal = lifetime.current;
+			if (
+				!signal ||
+				signal.aborted ||
+				pending.current ||
+				bulkNeedsReload ||
+				guestInconsistent ||
+				!game
+			)
+				return;
 			if (
 				intent.kind === 'continue-free-play'
 					? game.status !== 'complete' || game.freePlay
@@ -173,14 +194,17 @@ export function GameWorkspace({
 			if (last.current && matches(last.current, { ...cmd, commandId: last.current.commandId }))
 				cmd.commandId = last.current.commandId;
 			last.current = cmd;
-			const request = mode === 'guest' ? Promise.resolve(playGuest(cmd)) : playAccount(cmd);
+			const request = mode === 'guest' ? playGuest(cmd) : playAccount(cmd);
 			request
 				.then((result) => {
+					if (signal.aborted) return;
 					if ('error' in result) {
+						if (mode === 'guest' && result.error === 'inconsistent') setGuestInconsistent(true);
 						setError(result.error);
 						return;
 					}
 					last.current = null;
+					if (mode === 'guest') setGuestPressure(result.guestPressure === true);
 					setGame((current) =>
 						current?.id === result.game.id && current.revision <= result.game.revision
 							? result.game
@@ -190,11 +214,13 @@ export function GameWorkspace({
 					done?.();
 				})
 				.catch(() => {
-					setError('network');
+					if (!signal.aborted) setError('network');
 				})
 				.finally(() => {
-					pending.current = false;
-					setBusy(false);
+					if (!signal.aborted && lifetime.current === signal) {
+						pending.current = false;
+						setBusy(false);
+					}
 				});
 		},
 	};
@@ -300,6 +326,15 @@ export function GameWorkspace({
 							)}
 						</div>
 						{(lastAction === 'advance' || lastAction === 'continue-free-play') && controls.feedback}
+						{guestInconsistent && <p role='alert'>{labels.inconsistent}</p>}
+						{guestPressure && (
+							<p
+								className={styles.storageNotice}
+								role='status'
+							>
+								{labels.guestPressure}
+							</p>
+						)}
 						{bulkNeedsReload && (
 							<div role='alert'>
 								{labels.bulk.reloadRequired}{' '}
@@ -317,9 +352,14 @@ export function GameWorkspace({
 							game={game}
 							copy={labels}
 							locale={locale}
-							disabled={busy || bulkNeedsReload}
+							disabled={busy || bulkNeedsReload || guestInconsistent}
 							begin={(recovery) => {
-								if (pending.current || bulkNeedsReload || (!recovery && game.status !== 'active'))
+								if (
+									pending.current ||
+									bulkNeedsReload ||
+									guestInconsistent ||
+									(!recovery && game.status !== 'active')
+								)
 									return false;
 								pending.current = true;
 								controls.clear();
@@ -330,7 +370,7 @@ export function GameWorkspace({
 								const stillInGame = () => !signal.aborted;
 								try {
 									if (!refresh || !stillInGame()) return;
-									const slot = mode === 'guest' ? readGuest() : null;
+									const slot = mode === 'guest' ? await readGuest() : null;
 									const latest =
 										mode === 'account'
 											? await accountGame(undefined, signal)
@@ -339,6 +379,10 @@ export function GameWorkspace({
 												: null;
 									if (!stillInGame()) return;
 									if (latest?.id !== game.id) throw new Error('Save unavailable');
+									if (slot?.kind === 'saved') {
+										setGuestInconsistent(slot.inconsistent === true);
+										setGuestPressure(slot.guestPressure === true);
+									}
 									if (firstDay && latest.reports.length) showGuide(false);
 									setGame((current) =>
 										current?.id === latest.id && current.revision <= latest.revision
@@ -362,7 +406,7 @@ export function GameWorkspace({
 							mode={mode}
 							copy={labels}
 							locale={locale}
-							disabled={busy || bulkNeedsReload}
+							disabled={busy || bulkNeedsReload || guestInconsistent}
 							continueGame={() => {
 								controls.submit({ kind: 'continue-free-play' });
 							}}
@@ -535,6 +579,7 @@ export function GameWorkspace({
 								/>
 							) : section === 'inventory' ? (
 								<Inventory
+									game={game}
 									controls={controls}
 									key={outlet.id}
 									outlet={outlet}
@@ -560,7 +605,7 @@ export function GameWorkspace({
 												outlet={outlet}
 												copy={labels}
 												visitedPrice={priceVisited === game.id}
-												disabled={busy || bulkNeedsReload}
+												disabled={busy || bulkNeedsReload || guestInconsistent}
 												hidden={guideHidden}
 												show={() => {
 													showGuide(true);

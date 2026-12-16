@@ -16,7 +16,7 @@ import { expect, it } from 'vitest';
 
 import { readGuest, startGuest } from './index';
 
-it('allows only the common starting position, rejects extra keys and stale guest writes', () => {
+it('allows only the common starting position, rejects extra keys and stale guest writes', async () => {
 	const game = createGame(crypto.randomUUID(), crypto.randomUUID());
 	expect(game).toMatchObject({
 		day: 1,
@@ -39,8 +39,8 @@ it('allows only the common starting position, rejects extra keys and stale guest
 	])
 		expect(isGame({ ...game, ...patch })).toBe(false);
 	sessionStorage.setItem('retail.guest', encodeGuest(game, []));
-	expect(startGuest(null)).toBe('changed');
-	expect(readGuest()).toMatchObject({ kind: 'saved', game });
+	expect(await startGuest(null)).toBe('changed');
+	expect(await readGuest()).toMatchObject({ kind: 'saved', game });
 	sessionStorage.removeItem('retail.guest');
 });
 
@@ -102,7 +102,7 @@ it('values integer receipts and issues without losing the remaining cents', () =
 	expect(() => averageCostCents({ quantity: 0, totalCostCents: 1 })).toThrow(RangeError);
 });
 
-it('reads a valid v1 snapshot without destroying it and rejects damaged inventory', () => {
+it('reads a valid v1 snapshot without destroying it and rejects damaged inventory', async () => {
 	const id = crypto.randomUUID(),
 		seed = crypto.randomUUID();
 	const current = createGame(id, seed);
@@ -132,7 +132,11 @@ it('reads a valid v1 snapshot without destroying it and rejects damaged inventor
 	const raw = JSON.stringify(legacy);
 	sessionStorage.setItem('retail.guest', raw);
 	try {
-		expect(readGuest()).toEqual({ kind: 'saved', raw, game: { ...current, economyVersion: 1 } });
+		expect(await readGuest()).toEqual({
+			kind: 'saved',
+			raw,
+			game: { ...current, economyVersion: 1 },
+		});
 		expect(sessionStorage.getItem('retail.guest')).toBe(raw);
 		expect(decodeGame({ ...legacy, day: 2 })).toBeNull();
 		expect(decodeGame({ ...legacy, format: FORMAT + 1 })).toBeNull();

@@ -353,7 +353,7 @@ it('retains rules on upgrade, isolates two stores, and links all forty checks th
 	expect(exact.operations.map((row) => row.id)).toEqual([day.commandId + ':-4']);
 });
 
-it('blocks inconsistent rule snapshots, quotes, check outcomes and histories instead of trusting saved answers', () => {
+it('blocks inconsistent rule snapshots, quotes, check outcomes and histories instead of trusting saved answers', async () => {
 	const state = run();
 	state.post({ ...bread, maxUnitCents: 50 });
 	state.advance();
@@ -388,7 +388,7 @@ it('blocks inconsistent rule snapshots, quotes, check outcomes and histories ins
 	const raw = encodeGuest(game, changed);
 	sessionStorage.setItem('retail.guest', raw);
 	try {
-		expect(playGuest(command(game, { kind: 'advance', day: game.day }, null))).toEqual({
+		expect(await playGuest(command(game, { kind: 'advance', day: game.day }, null))).toEqual({
 			error: 'inconsistent',
 		});
 		expect(sessionStorage.getItem('retail.guest')).toBe(raw);
@@ -397,22 +397,22 @@ it('blocks inconsistent rule snapshots, quotes, check outcomes and histories ins
 	}
 });
 
-it('never posts a second receipt after a guest retry, or a partial receipt on failure', () => {
+it('never posts a second receipt after a guest retry, or a partial receipt on failure', async () => {
 	const initial = start();
 	sessionStorage.setItem('retail.guest', encodeGuest(initial, []));
 	try {
 		const setup = command(initial, bread);
-		const result = playGuest(setup);
+		const result = await playGuest(setup);
 		if ('error' in result) throw Error(result.error);
-		expect(playGuest(setup)).toEqual(result);
-		expect(playGuest({ ...setup, ...bread, quantity: 99 })).toEqual({ error: 'reuse' });
+		expect(await playGuest(setup)).toEqual(result);
+		expect(await playGuest({ ...setup, ...bread, quantity: 99 })).toEqual({ error: 'reuse' });
 		const cmd = command(result.game, { kind: 'advance', day: 1 }, null);
-		const day = playGuest(cmd);
+		const day = await playGuest(cmd);
 		const raw = sessionStorage.getItem('retail.guest');
 		expect(day).toMatchObject({
 			game: { day: 2, revision: 3, reports: [{ automation: { purchased: 1 } }] },
 		});
-		expect(playGuest(cmd)).toEqual(day);
+		expect(await playGuest(cmd)).toEqual(day);
 		expect(sessionStorage.getItem('retail.guest')).toBe(raw);
 		const before = structuredClone(result.game);
 		expect(execute(result.game, cmd, { visitors: 1, buyers: 0, demand: [] })).toEqual({

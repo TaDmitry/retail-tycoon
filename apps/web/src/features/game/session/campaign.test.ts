@@ -8,6 +8,7 @@ import {
 	encodeGuest,
 	type Entry,
 	execute,
+	FORMAT,
 	gameEconomy,
 	type Intent,
 	legacyEconomyVersion,
@@ -63,7 +64,7 @@ function run(initial = createGame(id, seed, 2)) {
 
 it('pins V1–V7 economics on import and preserves the historical profile 2 marker before its first recorded day', () => {
 	const native = run();
-	expect(native.game.format).toBe(9);
+	expect(native.game.format).toBe(FORMAT);
 	expect(gameEconomy(native.game).emaZeroCutoff).toBe(2);
 	const command = native.submit({ kind: 'price', productId: 'bread', retailCents: 99 }, 1);
 	expect(command.result).toHaveProperty('economyStart', 2);

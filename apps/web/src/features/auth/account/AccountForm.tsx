@@ -1,7 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
@@ -34,7 +34,8 @@ export function AccountForm({
 }: AccountFormProps) {
 	const id = useId();
 	const [serverError, setServerError] = useState<string>();
-	const submitting = useRef(false);
+	const request = useRef<AbortController | null>(null);
+	useEffect(() => () => request.current?.abort(), []);
 	const signup = mode === 'register';
 	const schema = z.object({
 		email: z.string().trim().max(254, copy.emailInvalid).pipe(z.email(copy.emailInvalid)),
@@ -53,15 +54,22 @@ export function AccountForm({
 	});
 
 	async function authenticate(credentials: z.output<typeof schema>) {
-		if (submitting.current) return;
-		submitting.current = true;
+		if (request.current) return;
+		const controller = new AbortController();
+		request.current = controller;
 		onPending(true);
 		setServerError(undefined);
 		try {
-			const viewer = await accountRequest(signup ? 'register' : 'login', credentials);
+			const viewer = await accountRequest(
+				signup ? 'register' : 'login',
+				credentials,
+				controller.signal
+			);
+			if (controller.signal.aborted) return;
 			if (!viewer) throw new Error('Account response missing');
 			onAuthenticated(viewer);
 		} catch (error) {
+			if (controller.signal.aborted) return;
 			const status = error instanceof AccountRequestError ? error.status : undefined;
 			const message =
 				status === 429
@@ -75,8 +83,10 @@ export function AccountForm({
 								: copy.unavailable;
 			setServerError(message);
 		} finally {
-			submitting.current = false;
-			onPending(false);
+			if (!controller.signal.aborted && request.current === controller) {
+				request.current = null;
+				onPending(false);
+			}
 		}
 	}
 
@@ -86,7 +96,7 @@ export function AccountForm({
 			noValidate
 			onSubmit={(event) => {
 				event.preventDefault();
-				if (submitting.current) return;
+				if (request.current) return;
 				handleSubmit(authenticate)(event).catch(() => {
 					setServerError(copy.unavailable);
 				});

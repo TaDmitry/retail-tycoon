@@ -38,49 +38,81 @@ import {
 	version,
 } from '@retail-tycoon/game-core';
 
+import {
+	decodeGuestStorage,
+	encodeGuestStorage,
+	guestStorageNearLimit,
+	isPackedGuestStorage,
+	UnsupportedGuestEncoding,
+} from './guest-storage';
+
 const key = 'retail.guest';
 export type GuestSlot =
 	| { raw: null; kind: 'empty' | 'blocked' }
 	| { raw: string; kind: 'invalid' | 'incompatible' }
-	| { raw: string; kind: 'saved'; game: Game };
-export function readGuest(): GuestSlot {
-	let raw;
-	try {
-		raw = sessionStorage.getItem(key);
-	} catch {
-		return { kind: 'blocked', raw: null };
-	}
-	if (raw === null) return { kind: 'empty', raw };
-	try {
-		const game: unknown = JSON.parse(raw);
-		const current = inspectGuest(game);
-		if (current) return { kind: 'saved', game: current.game, raw };
-		if (
-			typeof game === 'object' &&
-			game !== null &&
-			'format' in game &&
-			game.format !== FORMAT &&
-			game.format !== 8 &&
-			game.format !== 7 &&
-			game.format !== 6 &&
-			game.format !== 5 &&
-			game.format !== 4 &&
-			game.format !== 3 &&
-			game.format !== 2 &&
-			game.format !== 1
-		)
-			return { kind: 'incompatible', raw };
-	} catch {
-		/* Keep the original until explicit confirmation. */
-	}
-	return { kind: 'invalid', raw };
+	| { raw: string; kind: 'saved'; game: Game; inconsistent?: true; guestPressure?: true };
+function guestVisibleGame(saved: NonNullable<ReturnType<typeof inspectGuest>>) {
+	// Totals in a mismatched snapshot do not outrank the successfully verified prefix.
+	return saved.audit.status === 'mismatch' ? saved.rebuilt : saved.game;
 }
-export function startGuest(expected: string | null) {
-	const slot = readGuest();
+
+export async function readGuest(): Promise<GuestSlot> {
+	for (let attempt = 0; attempt < 2; attempt++) {
+		let raw: string | null;
+		try {
+			raw = sessionStorage.getItem(key);
+		} catch {
+			return { kind: 'blocked', raw: null };
+		}
+		if (raw === null) return { kind: 'empty', raw };
+
+		let result: GuestSlot;
+		try {
+			const state = await decodeGuestStorage(raw);
+			const current = inspectGuest(state);
+			if (current) {
+				result = {
+					kind: 'saved',
+					game: guestVisibleGame(current),
+					raw,
+					...(current.audit.status === 'mismatch' ? { inconsistent: true } : {}),
+					...(guestStorageNearLimit(raw) ? { guestPressure: true } : {}),
+				};
+			} else if (
+				record(state) &&
+				'format' in state &&
+				(typeof state.format !== 'number' ||
+					!Number.isInteger(state.format) ||
+					state.format < 1 ||
+					state.format > FORMAT)
+			) {
+				result = { kind: 'incompatible', raw };
+			} else {
+				result = { kind: 'invalid', raw };
+			}
+		} catch (error) {
+			// An unreadable original is never deleted or replaced without explicit consent.
+			result =
+				error instanceof UnsupportedGuestEncoding
+					? { kind: 'incompatible', raw }
+					: { kind: 'invalid', raw };
+		}
+		try {
+			if (sessionStorage.getItem(key) === raw) return result;
+		} catch {
+			return { kind: 'blocked', raw: null };
+		}
+	}
+	return { kind: 'blocked', raw: null };
+}
+
+export async function startGuest(expected: string | null) {
+	const slot = await readGuest();
 	if (slot.kind === 'blocked') return 'blocked';
 	if (slot.raw !== expected) return 'changed';
 	try {
 		const game = createGame(crypto.randomUUID(), crypto.randomUUID(), currentEconomyVersion);
+		if (sessionStorage.getItem(key) !== expected) return 'changed';
 		sessionStorage.setItem(key, encodeGuest(game, []));
 		return 'ok';
 	} catch (error) {
@@ -121,8 +153,10 @@ export async function accountGame(
 }
 
 export type ChangeResult =
-	{ game: Game } | { error: Failure | 'blocked' | 'quota' | 'expired' | 'network' | 'invalid' };
-type GuestResult = Extract<ChangeResult, { error: string }> | { game: Game; effect: Effect };
+	| { game: Game; guestPressure?: true }
+	| { error: Failure | 'blocked' | 'quota' | 'expired' | 'network' | 'invalid' };
+type GuestResult =
+	Extract<ChangeResult, { error: string }> | { game: Game; effect: Effect; guestPressure?: true };
 
 interface AcceptedGuest {
 	intent: Command;
@@ -140,20 +174,30 @@ interface GuestCursor {
 	progress?: GuestProgress;
 }
 
-export function playGuest(cmd: Command): ChangeResult {
-	const result = applyGuest(cmd);
-	return 'error' in result ? result : { game: result.game };
+export async function playGuest(cmd: Command): Promise<ChangeResult> {
+	const result = await applyGuest(cmd);
+	return 'error' in result
+		? result
+		: { game: result.game, ...(result.guestPressure ? { guestPressure: true } : {}) };
 }
 
-function applyGuest(cmd: Command, cursor?: GuestCursor): GuestResult {
+async function applyGuest(
+	cmd: Command,
+	cursor?: GuestCursor,
+	signal?: AbortSignal
+): Promise<GuestResult> {
 	const cached = cursor?.progress;
 	// An unsuccessful step must not leave a reusable in-memory cursor.
 	if (cursor) delete cursor.progress;
 	try {
+		if (signal?.aborted) return { error: 'changed' };
 		if (!isCommand(cmd)) return { error: 'invalid' };
 		const raw = sessionStorage.getItem(key);
 		if (!raw || (cached && cached.raw !== raw)) return { error: 'changed' };
-		const restored = cached ? undefined : inspectGuest(JSON.parse(raw), cmd.commandId);
+		const restored = cached
+			? undefined
+			: inspectGuest(await decodeGuestStorage(raw), cmd.commandId);
+		if (signal?.aborted || sessionStorage.getItem(key) !== raw) return { error: 'changed' };
 		const saved = cached ?? restored;
 		if (!saved) return { error: 'invalid' };
 		if (saved.game.id !== cmd.gameId) return { error: 'changed' };
@@ -172,24 +216,36 @@ function applyGuest(cmd: Command, cursor?: GuestCursor): GuestResult {
 			if (!matches(previous.intent, cmd)) return { error: 'reuse' };
 			if (cursor && accepted)
 				cursor.progress = { raw, game: saved.game, entries: saved.entries, accepted };
-			return { game: saved.game, effect: previous.result };
+			return {
+				game: saved.game,
+				effect: previous.result,
+				...(guestStorageNearLimit(raw) ? { guestPressure: true } : {}),
+			};
 		}
 		const result = execute(saved.game, cmd);
 		if ('error' in result) return result;
 		const packed = pack(cmd, result.effect);
 		const entries = [...saved.entries, packed];
-		const next = encodeGuest(result.game, entries);
-		if (sessionStorage.getItem(key) !== raw) return { error: 'changed' };
+		const next = await encodeGuestStorage(
+			encodeGuest(result.game, entries),
+			isPackedGuestStorage(raw)
+		);
+		// Compression yields: never replace a save that changed while this command was pending.
+		if (signal?.aborted || sessionStorage.getItem(key) !== raw) return { error: 'changed' };
 		sessionStorage.setItem(key, next);
 		if (cursor && accepted) {
 			accepted.set(cmd.commandId, { intent: { ...cmd }, result: result.effect });
 			cursor.progress = { raw: next, game: result.game, entries, accepted };
 		}
-		return { game: result.game, effect: result.effect };
+		return {
+			game: result.game,
+			effect: result.effect,
+			...(guestStorageNearLimit(next) ? { guestPressure: true } : {}),
+		};
 	} catch (error) {
 		return {
 			error:
-				error instanceof SyntaxError
+				error instanceof SyntaxError || error instanceof UnsupportedGuestEncoding
 					? 'invalid'
 					: error instanceof DOMException && error.name === 'QuotaExceededError'
 						? 'quota'
@@ -228,21 +284,20 @@ export async function playAccount(cmd: Command): Promise<ChangeResult> {
 }
 
 export type AdvanceStepResult =
-	{ receipt: AdvanceReceipt } | Extract<ChangeResult, { error: string }>;
+	{ receipt: AdvanceReceipt; guestPressure?: true } | Extract<ChangeResult, { error: string }>;
 
 /** Keep a verified guest cursor only for this explicit execution, never across reload or retry. */
 export function advanceSteps(mode: 'guest' | 'account', signal?: AbortSignal) {
 	if (mode === 'account') return (cmd: AdvanceCommand) => playAccountAdvance(cmd, signal);
 	const cursor: GuestCursor = {};
-	return (cmd: AdvanceCommand): Promise<AdvanceStepResult> => {
-		const result = applyGuest(cmd, cursor);
-		return Promise.resolve(
-			'error' in result
-				? result
-				: result.effect.kind !== 'advance'
-					? { error: 'inconsistent' }
-					: { receipt: advanceReceipt(result.game, cmd, result.effect) }
-		);
+	return async (cmd: AdvanceCommand): Promise<AdvanceStepResult> => {
+		const result = await applyGuest(cmd, cursor, signal);
+		if ('error' in result) return result;
+		if (result.effect.kind !== 'advance') return { error: 'inconsistent' };
+		return {
+			receipt: advanceReceipt(result.game, cmd, result.effect),
+			...(result.guestPressure ? { guestPressure: true } : {}),
+		};
 	};
 }
 
@@ -294,10 +349,13 @@ async function readView<View extends { version: string }>(
 	const expected = version(game);
 	if (mode === 'guest') {
 		const raw = sessionStorage.getItem(key);
-		const saved = raw ? inspectGuest(JSON.parse(raw)) : null;
+		const saved = raw ? inspectGuest(await decodeGuestStorage(raw)) : null;
+		if (signal.aborted) throw new DOMException('View cancelled', 'AbortError');
 		if (!saved) throw new Error('View unavailable');
-		if (version(saved.game) !== expected) throw new Error('changed');
-		return project(saved);
+		const verified = guestVisibleGame(saved);
+		if (sessionStorage.getItem(key) !== raw || version(verified) !== expected)
+			throw new Error('changed');
+		return project({ ...saved, game: verified });
 	}
 	const params = new URLSearchParams();
 	params.set('version', expected);

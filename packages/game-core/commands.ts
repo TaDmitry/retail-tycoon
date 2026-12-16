@@ -9,8 +9,8 @@ import { finishedCampaign } from './campaign.ts';
 import {
 	economy,
 	type EconomyVersion,
-	environmentEconomyVersion,
 	gameEconomy,
+	hasEnvironmentEconomy,
 	legacyEconomyVersion,
 	maxGameDay,
 } from './economy.ts';
@@ -234,8 +234,7 @@ export function execute(
 		let result: Outcome;
 		switch (cmd.kind) {
 			case 'advertise':
-				if (game.economyVersion !== environmentEconomyVersion)
-					return { error: 'marketingUnavailable' };
+				if (!hasEnvironmentEconomy(game.economyVersion)) return { error: 'marketingUnavailable' };
 				if (!outlet) return { error: 'product' };
 				result = startAd(game, cmd.commandId, outlet.id, cmd.offerId, cmd.replaceCampaignId);
 				break;

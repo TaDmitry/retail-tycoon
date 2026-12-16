@@ -1,7 +1,7 @@
 import {
 	catalog,
-	environmentEconomyVersion,
 	type Game,
+	hasEnvironmentEconomy,
 	type Report,
 	type TradingOutlet,
 } from '@retail-tycoon/game-core';
@@ -315,7 +315,7 @@ export function Journal({
 					</div>
 				)}
 			</dl>
-			{game.economyVersion === environmentEconomyVersion && (
+			{hasEnvironmentEconomy(game.economyVersion) && (
 				<DailyEnvironment
 					report={report}
 					copy={copy}

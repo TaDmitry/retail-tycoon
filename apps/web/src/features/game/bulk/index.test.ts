@@ -21,8 +21,8 @@ function requestAction(opts?: RequestInit): AdvanceCommand {
 	return JSON.parse(opts.body) as AdvanceCommand;
 }
 
-function loaded() {
-	const stored = readGuest();
+async function loaded() {
+	const stored = await readGuest();
 	if (stored.kind !== 'saved') throw Error('Guest unavailable');
 	return stored.game;
 }
@@ -56,7 +56,7 @@ describe('resumable game days', () => {
 			expect(result.receipts[index]).toEqual(advanceReceipt(expected, action, outcome.effect));
 		}
 		expect(result.phase).toBe('complete');
-		expect(loaded()).toEqual(expected);
+		expect(await loaded()).toEqual(expected);
 		expect(readBulk('guest', id)).toEqual(result);
 	});
 
@@ -78,12 +78,12 @@ describe('resumable game days', () => {
 		expect(partial).toMatchObject({ phase: 'paused', error: 'quota' });
 		expect(partial.receipts.map((r) => r.day)).toEqual([1, 2]);
 		expect(sessionStorage.getItem(guestKey)).toBe(beforeFailure);
-		expect(loaded().day).toBe(3);
+		expect((await loaded()).day).toBe(3);
 		failed = false;
 		const result = await runBulk(partial, vi.fn());
 		expect(result.phase).toBe('complete');
 		expect(result.receipts.map((r) => r.commandId)).toEqual(plan.commandIds);
-		expect(loaded().day).toBe(8);
+		expect((await loaded()).day).toBe(8);
 	});
 
 	it('reuses the same account UUID after a lost response and resumes using accepted receipts', async () => {
@@ -160,13 +160,13 @@ describe('resumable game days', () => {
 		const partial = await runBulk(plan, vi.fn());
 		expect(partial).toMatchObject({ phase: 'paused', error: 'quota' });
 		expect(partial.receipts).toHaveLength(1);
-		expect(loaded().day).toBe(2);
+		expect((await loaded()).day).toBe(2);
 		expect(readBulk('guest', id)?.receipts).toHaveLength(0);
 		failed = false;
 		const result = await runBulk(partial, vi.fn());
 		expect(result.phase).toBe('complete');
 		expect(result.receipts.map((r) => r.day)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-		expect(loaded().day).toBe(8);
+		expect((await loaded()).day).toBe(8);
 	});
 	it('does not reuse a verified cursor when the guest bytes change at the same revision', async () => {
 		const game = create();
@@ -182,7 +182,7 @@ describe('resumable game days', () => {
 		});
 		expect(halted).toMatchObject({ phase: 'halted', error: 'changed' });
 		expect(halted.receipts.map(({ day }) => day)).toEqual([1]);
-		expect(loaded().day).toBe(2);
+		expect((await loaded()).day).toBe(2);
 		expect(sessionStorage.getItem(guestKey)).toBe(modified);
 	});
 
@@ -202,7 +202,7 @@ describe('resumable game days', () => {
 		expect(paused.receipts.map(({ day }) => day)).toEqual([1, 2]);
 		const resumed = await runBulk(paused, vi.fn());
 		expect(resumed.receipts.map(({ day }) => day)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-		expect(loaded().day).toBe(8);
+		expect((await loaded()).day).toBe(8);
 	});
 
 	it('recovers the final campaign receipt after losing its response without starting free play', async () => {

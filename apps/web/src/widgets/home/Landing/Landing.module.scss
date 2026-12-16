@@ -73,6 +73,13 @@
 	column-gap: 0.875rem;
 }
 
+.viewerSlot {
+	display: grid;
+	place-items: start end;
+	inline-size: min(100%, 13rem);
+	min-block-size: 2.75rem;
+}
+
 .language {
 	border-color: transparent;
 }
@@ -137,7 +144,7 @@
 .heroCopy {
 	display: grid;
 	gap: 0.875rem;
-	align-content: center;
+	align-content: start;
 	justify-items: start;
 
 	min-inline-size: 0;
@@ -243,9 +250,20 @@
 	}
 }
 
-@media (width <= 24rem) {
+@media (width <= 36rem) {
 	.header {
 		justify-content: center;
+	}
+
+	.header .navigation {
+		display: grid;
+		justify-items: center;
+		inline-size: 100%;
+	}
+
+	.viewerSlot {
+		justify-items: center;
+		inline-size: 100%;
 	}
 }
 
@@ -260,11 +278,32 @@
 
 .description {
 	max-inline-size: 32rem;
+	min-block-size: 3lh;
 	margin: 0;
 
 	font-size: clamp(1rem, 0.9rem + 0.45vw, 1.25rem);
 	color: var(--color-text-muted);
 	overflow-wrap: anywhere;
+}
+
+.actionSupport {
+	display: grid;
+	align-content: start;
+	min-block-size: 2.75rem;
+
+	.status:not(:empty) + button {
+		margin-block-start: 0.375rem;
+	}
+}
+
+@media (width <= 26rem) {
+	.edition {
+		min-block-size: 2lh;
+	}
+
+	.description {
+		min-block-size: 4lh;
+	}
 }
 
 .playActions {
@@ -287,13 +326,8 @@
 }
 
 .status {
-	max-inline-size: 30rem;
 	color: var(--color-text-muted);
 	overflow-wrap: anywhere;
-
-	&:empty {
-		margin-block-start: -0.875rem;
-	}
 }
 
 .modalContent[role='dialog'] {

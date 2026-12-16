@@ -7,6 +7,8 @@ import { chromium } from '@playwright/test';
 import { decodeGuest } from '@retail-tycoon/game-core';
 import ts from 'typescript';
 
+import { decodeGuestStorage } from '../src/features/game/session/guest-storage.ts';
+
 assert.equal(
 	process.env.RETAIL_ISOLATED_BENCHMARK,
 	'1',
@@ -23,6 +25,10 @@ const browser = await chromium.launch();
 const modulePaths = {
 	'/bulk/index.ts': new URL('../src/features/game/bulk/index.ts', import.meta.url),
 	'/session/index.ts': new URL('../src/features/game/session/index.ts', import.meta.url),
+	'/session/guest-storage': new URL(
+		'../src/features/game/session/guest-storage.ts',
+		import.meta.url
+	),
 } as const;
 const cachedSources = new Map<string, string>();
 const key = 'const step = advanceSteps(plan.mode, signal);';
@@ -91,7 +97,7 @@ try {
 								value: () => '850b9561-2a62-4000-8000-' + String(++id).padStart(12, '0'),
 							});
 							sessionStorage.setItem('retail.guest', raw);
-							const saved = readGuest();
+							const saved = await readGuest();
 							if (saved.kind !== 'saved') throw Error('Unreadable starting position');
 							const plan = createBulk('guest', saved.game, days);
 							const traces: number[] = [];
@@ -120,7 +126,7 @@ try {
 					assert.equal(sample.phase, 'complete');
 					assert.equal(sample.steps, days);
 					assert(saved);
-					const persisted = decodeGuest(JSON.parse(saved));
+					const persisted = decodeGuest(await decodeGuestStorage(saved));
 					assert(persisted?.game.day === 310 + days && persisted.audit.status === 'balanced');
 					const digest = createHash('sha256').update(saved).digest('hex');
 					expected ??= digest;

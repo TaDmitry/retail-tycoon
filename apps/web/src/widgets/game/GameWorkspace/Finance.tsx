@@ -372,6 +372,7 @@ export function Finance({
 							rows={view.operations}
 							copy={text}
 							eventNames={copy.events.name}
+							tableHelp={copy.world}
 							language={language}
 							money={money}
 							related={(id) => {

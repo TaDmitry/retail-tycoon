@@ -10,6 +10,7 @@ export * from './forecast.ts';
 export * from './history.ts';
 export * from './inventory.ts';
 export * from './journal.ts';
+export * from './market.ts';
 export * from './marketing.ts';
 export * from './progression.ts';
 export * from './simulation.ts';

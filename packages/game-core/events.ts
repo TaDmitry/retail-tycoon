@@ -1,4 +1,4 @@
-import { environmentEconomyVersion, maxGameDay } from './economy.ts';
+import { hasEnvironmentEconomy, maxGameDay } from './economy.ts';
 import { availableBusiness } from './finance.ts';
 import { isNatural, issueStock } from './inventory.ts';
 import {
@@ -58,7 +58,7 @@ export function eventKindAt(seed: string, day: number, outletId: number): EventK
 export function applyEvents(initial: Game) {
 	let game = initial;
 	const events: GameEvent[] = [];
-	if (initial.economyVersion !== environmentEconomyVersion) return { game, events };
+	if (!hasEnvironmentEconomy(initial.economyVersion)) return { game, events };
 	for (const outlet of initial.outlets.toSorted((a, b) => a.id - b.id)) {
 		const kind = eventKindAt(game.seed, game.day, outlet.id);
 		if (!kind) continue;

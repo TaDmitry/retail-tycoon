@@ -10,6 +10,7 @@ import {
 	availableBusiness,
 	type Command,
 	createGame,
+	currentEconomyVersion,
 	defaultFilter,
 	developmentQuote,
 	execute,
@@ -1836,7 +1837,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		async () => {
 			assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
 			const opened = await readGame(sessionCookie);
-			assert.equal(opened.economyVersion, 3);
+			assert.equal(opened.economyVersion, currentEconomyVersion);
 			const seed = '00000000-0000-4000-8000-000000000004';
 			await writeSnapshot(snapshot(createGame(opened.id, seed, 3)));
 			next = await readGame(sessionCookie);

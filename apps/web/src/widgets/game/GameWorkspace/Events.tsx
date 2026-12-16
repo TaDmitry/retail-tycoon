@@ -2,10 +2,10 @@ import {
 	catalog,
 	defaultEventFilter,
 	defaultFilter,
-	environmentEconomyVersion,
 	type EventFilter,
 	type FinanceFilter,
 	type Game,
+	hasEnvironmentEconomy,
 	marketingOffers,
 	type Report,
 } from '@retail-tycoon/game-core';
@@ -153,7 +153,7 @@ export function EventJournal({
 			{view?.audit.status === 'limited' && <p role='status'>{copy.finance.limited}</p>}
 			{view?.audit.status === 'mismatch' && <p role='alert'>{copy.inconsistent}</p>}
 			{view?.entries.length === 0 && (
-				<p>{game.economyVersion === environmentEconomyVersion ? text.none : text.legacy}</p>
+				<p>{hasEnvironmentEconomy(game.economyVersion) ? text.none : text.legacy}</p>
 			)}
 			{view && view.entries.length > 0 && (
 				<ul className={styles.financeHistory}>

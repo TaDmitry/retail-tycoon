@@ -67,7 +67,7 @@ it('buys at verified prices and rejects the entire basket on any error', () => {
 	expect(game.businessCents).toBe(1000000);
 	expect(game.outlets[0].stock[0]?.quantity).toBe(0);
 });
-it('restores a v2 opening, accumulates actual costs and checks the immutable guest ledger', () => {
+it('restores a v2 opening, accumulates actual costs and checks the immutable guest ledger', async () => {
 	const {
 		reports,
 		opening,
@@ -103,7 +103,7 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 	sessionStorage.setItem('retail.guest', JSON.stringify(v2));
 	try {
 		const cmd = command(game, { kind: 'buy', lines: [bread] });
-		const result = playGuest(cmd);
+		const result = await playGuest(cmd);
 		if ('error' in result) throw Error(result.error);
 		expect(result.game.outlets[0].stock[0]).toMatchObject({
 			quantity: 150,
@@ -115,11 +115,11 @@ it('restores a v2 opening, accumulates actual costs and checks the immutable gue
 			expect(
 				execute(result.game, { ...price, kind: 'price', productId: 'bread', retailCents })
 			).toEqual({ error: 'priceError' });
-		const changed = playGuest(price);
+		const changed = await playGuest(price);
 		expect(changed).toMatchObject({ game: { revision: 13 } });
-		expect(playGuest(cmd)).toEqual(changed);
-		expect(playGuest({ ...cmd, revision: 13 })).toEqual({ error: 'reuse' });
-		const slot = readGuest();
+		expect(await playGuest(cmd)).toEqual(changed);
+		expect(await playGuest({ ...cmd, revision: 13 })).toEqual({ error: 'reuse' });
+		const slot = await readGuest();
 		if (slot.kind !== 'saved') throw Error('Missing guest');
 		expect(slot.game.outlets[0].stock[0]).toMatchObject({ totalCostCents: 14000, retailCents: 50 });
 		const saved = decodeGuest(JSON.parse(slot.raw));
@@ -243,17 +243,17 @@ it('preserves capital and complete replay across all 365 days, including multi-i
 	expect(decodeGame({ ...game, day: 366 })).toBeNull();
 	expect(decodeGame({ ...game, businessCents: game.businessCents + 1 })).toBeNull();
 });
-it('rejects reused day IDs and stale new commands without changing guest bytes', () => {
+it('rejects reused day IDs and stale new commands without changing guest bytes', async () => {
 	const game = start();
 	sessionStorage.setItem('retail.guest', encodeGuest(game, []));
 	try {
 		const first = command(game, { kind: 'advance', day: 1 });
-		const result = playGuest(first);
+		const result = await playGuest(first);
 		if ('error' in result) throw Error(result.error);
 		const raw = sessionStorage.getItem('retail.guest');
-		expect(playGuest(first)).toEqual(result);
-		expect(playGuest({ ...first, kind: 'advance', day: 2 })).toEqual({ error: 'reuse' });
-		expect(playGuest(command(result.game, { kind: 'advance', day: 1 }))).toEqual({
+		expect(await playGuest(first)).toEqual(result);
+		expect(await playGuest({ ...first, kind: 'advance', day: 2 })).toEqual({ error: 'reuse' });
+		expect(await playGuest(command(result.game, { kind: 'advance', day: 1 }))).toEqual({
 			error: 'changed',
 		});
 		expect(sessionStorage.getItem('retail.guest')).toBe(raw);

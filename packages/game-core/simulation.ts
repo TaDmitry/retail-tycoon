@@ -26,6 +26,7 @@ import {
 import { profit, type RentPayment, safe } from './finance.ts';
 import { type ForecastDay, recordDemand } from './forecast.ts';
 import { isNatural, issueStock } from './inventory.ts';
+import { marketReferenceCents } from './market.ts';
 import { expireAds } from './marketing.ts';
 import type { Game, TradingOutlet } from './state.ts';
 import { supplyDeliveries, type SupplyDelivery, supplySpend } from './suppliers.ts';
@@ -99,7 +100,8 @@ export function observe(
 		if (!item) throw new RangeError('Missing product');
 		const draw = stream(key + item.id);
 		const chance =
-			(item.baseDemand / outlets.kiosk.traffic) * attraction(row.retailCents, item.marketCents);
+			(item.baseDemand / outlets.kiosk.traffic) *
+			attraction(row.retailCents, marketReferenceCents(game, outlet.type, item));
 		let requested = 0;
 		for (let visitor = 0; visitor < visitors; visitor++) {
 			if (draw() < chance) {

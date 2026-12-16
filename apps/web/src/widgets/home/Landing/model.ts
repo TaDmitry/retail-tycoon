@@ -17,17 +17,23 @@ export interface AuthRequest {
 
 export type GameRequest = { kind: 'start-guest' } | AccountAction;
 
-export async function checkLanding(reader: LandingReader, report: (state: LandingState) => void) {
+export async function checkLanding(
+	reader: LandingReader,
+	report: (state: LandingState) => void,
+	signal?: AbortSignal
+) {
+	if (signal?.aborted) return;
 	report({ kind: 'checking-viewer' });
 
 	let viewer: Awaited<ReturnType<LandingReader['readViewer']>>;
 	try {
 		viewer = await reader.readViewer();
 	} catch {
-		report({ kind: 'viewer-error' });
+		if (!signal?.aborted) report({ kind: 'viewer-error' });
 		return;
 	}
 
+	if (signal?.aborted) return;
 	if (viewer === 'guest') {
 		report({ kind: 'guest' });
 		return;
@@ -37,8 +43,9 @@ export async function checkLanding(reader: LandingReader, report: (state: Landin
 
 	try {
 		const save = await reader.readSave();
-		report(save ? { kind: 'saved', saveVersion: save.version } : { kind: 'empty' });
+		if (!signal?.aborted)
+			report(save ? { kind: 'saved', saveVersion: save.version } : { kind: 'empty' });
 	} catch {
-		report({ kind: 'save-error' });
+		if (!signal?.aborted) report({ kind: 'save-error' });
 	}
 }

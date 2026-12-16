@@ -1,12 +1,12 @@
 .trigger {
 	cursor: help;
 
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
+	display: inline-grid;
+	flex: 0 0 auto;
+	place-items: center;
 
-	inline-size: 32px;
-	block-size: 32px;
+	inline-size: 2.75rem;
+	block-size: 2.75rem;
 	padding: 0;
 	border: 0;
 	border-radius: 999px;
@@ -18,8 +18,7 @@
 
 	transition:
 		color 180ms ease,
-		background-color 180ms ease,
-		box-shadow 180ms ease;
+		background-color 180ms ease;
 }
 
 .trigger:hover,
@@ -29,8 +28,12 @@
 }
 
 .trigger:focus-visible {
-	outline: 2px solid transparent;
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
+	outline: var(--focus-ring-width) solid var(--color-accent);
+	outline-offset: var(--focus-ring-offset);
+
+	@media (forced-colors: active) {
+		outline-color: Highlight;
+	}
 }
 
 .tooltip {

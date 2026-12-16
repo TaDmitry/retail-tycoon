@@ -80,6 +80,21 @@ export default {
 					'theft': 'Cash or stock was lost. The journal records only the actual loss.',
 				},
 			},
+			marketCycle: {
+				heading: 'Market band',
+				current: 'Current band',
+				value: 'Value market',
+				standard: 'Standard market',
+				factor: 'Reference versus the base price',
+				next: 'Next band starts',
+				reference: 'Market reference',
+				suggestion: 'Suggested price',
+				use: 'Use suggested price',
+				instruction:
+					'Open Edit price on a product and compare its retail price with the current reference. Check prices again when the market band changes.',
+				disclaimer:
+					'This suggestion is a starting point, not a guarantee of sales. It won’t change your price until you save it.',
+			},
 			world: {
 				board: 'Shopkeeper’s desk',
 				sections: 'Play and manage',
@@ -93,6 +108,8 @@ export default {
 				ledgerHelp:
 					'Gross profit is revenue minus cost of goods sold. Net game profit also subtracts operating and development expenses. Stock purchases and personal withdrawals change cash; they do not directly reduce profit.',
 				stockDetails: 'Costs and reference prices',
+				tableArea: 'Scrollable table',
+				tableScroll: 'On a narrow screen, scroll the table sideways to see the other columns.',
 				stockHelp:
 					'Selling price is what shoppers pay. Average cost reflects what you paid for the stock still on hand.',
 				selectedLines: 'Products selected (including filtered rows)',
@@ -568,6 +585,8 @@ export default {
 			guestMode: 'Guest game',
 			accountMode: 'Account game',
 			warning: 'Progress is temporary and may be lost when you close this tab.',
+			guestPressure:
+				'This save is approaching the browser’s storage limit. If a new action cannot be saved, your last saved progress stays intact. A new account won’t transfer this run.',
 			day: 'Day',
 			of: 'of',
 			balance: 'Business balance',
