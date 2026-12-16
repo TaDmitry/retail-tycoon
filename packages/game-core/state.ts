@@ -1,3 +1,4 @@
+import { type AutomationRule, validRules } from './automation.ts';
 import { type RentTerms, rentTerms } from './finance.ts';
 import { createOutlet, isNatural, isValuation, type Outlet, outletRules } from './inventory.ts';
 import { decodeLegacyGame } from './legacy-state.ts';
@@ -5,7 +6,7 @@ import { type Report, validReports } from './simulation.ts';
 import { matches, record, uuid } from './validation.ts';
 
 export { matches, record, uuid } from './validation.ts';
-export const FORMAT = 5;
+export const FORMAT = 6;
 const start = { campaignDays: 365, capitalCents: 1_000_000, personalCents: 0, day: 1 } as const;
 
 interface Opening {
@@ -27,6 +28,7 @@ export interface Game {
 	day: number;
 	status: 'active' | 'complete' | 'bankrupt';
 	reports: Report[];
+	rules: AutomationRule[];
 	stage: 'kiosk' | 'store' | 'chain';
 	businessCents: number;
 	personalCents: number;
@@ -46,6 +48,7 @@ export function createGame(id: string, seed: string): Game {
 		day: start.day,
 		status: 'active',
 		reports: [],
+		rules: [],
 		stage: 'kiosk',
 		businessCents: start.capitalCents,
 		personalCents: start.personalCents,
@@ -120,12 +123,18 @@ function validOutlet(value: unknown, id: number): value is TradingOutlet {
 
 export function decodeGame(value: unknown, verify = true): Game | null {
 	if (!record(value)) return null;
+	if (value.format === 5) {
+		if (Object.hasOwn(value, 'rules')) return null;
+		const upgraded = decodeGame({ ...value, format: FORMAT, rules: [] }, verify);
+		return upgraded?.reports.some((report) => report.automation) ? null : upgraded;
+	}
 	if (value.format !== FORMAT) {
 		const legacy = decodeLegacyGame(value, verify);
 		if (!legacy) return null;
 		const { outlet, ...state } = legacy;
 		return {
 			...state,
+			rules: [],
 			format: FORMAT,
 			outlets: [{ ...outlet, openedDay: 1 }],
 			expansionCents: 0,
@@ -160,7 +169,7 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 		value.stage !== (value.outlets.length === 2 ? 'chain' : value.outlets[0].type) ||
 		(value.stage === 'chain' && value.outlets[0].type !== 'store') ||
 		!validReports(value.reports) ||
-		Object.keys(value).length !== 15
+		Object.keys(value).length !== 16
 	)
 		return null;
 	if (value.opening !== null) {
@@ -180,6 +189,7 @@ export function decodeGame(value: unknown, verify = true): Game | null {
 			return null;
 	}
 	const game = value as unknown as Game;
+	if (!validRules(value.rules, game.outlets, verify)) return null;
 	return !verify || consistent(game) ? game : null;
 }
 
@@ -204,7 +214,7 @@ function consistent(game: Game) {
 	return (
 		game.status === status &&
 		game.day === (status === 'active' ? game.reports.length + 1 : last?.day) &&
-		game.revision - initial.revision >= game.reports.length &&
+		game.revision - initial.revision >= game.reports.length + game.rules.length &&
 		game.personalCents >= initial.personalCents &&
 		(status !== 'active' || game.outlets.every((outlet) => outlet.rent.nextDay >= game.day)) &&
 		capital(game) === capital(initial) + reportProfit - BigInt(game.expansionCents)
@@ -223,7 +233,7 @@ export function snapshot(game: Game) {
 }
 export function hydrate(state: unknown, reports: unknown, verify = true) {
 	if (!record(state) || !Array.isArray(reports) || Object.hasOwn(state, 'reports')) return null;
-	if (state.format === FORMAT || state.format === 4 || state.format === 3)
+	if (state.format === FORMAT || state.format === 5 || state.format === 4 || state.format === 3)
 		return decodeGame({ ...state, reports }, verify);
 	return reports.length === 0 ? decodeGame(state) : null;
 }

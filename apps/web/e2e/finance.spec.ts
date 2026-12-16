@@ -133,7 +133,7 @@ async function fixture(page: Page, mode: 'account' | 'guest', baseURL: string | 
 			while (game.day < day) await post({ kind: 'advance', day: game.day }, null);
 			await flush();
 		},
-		async qualifyForUpgrade() {
+		async qualifyForUpgrade(withStores = false) {
 			for (const product of outletRules.kiosk.products) {
 				await post(
 					{
@@ -158,6 +158,10 @@ async function fixture(page: Page, mode: 'account' | 'guest', baseURL: string | 
 				await post({ kind: 'advance', day: game.day }, null);
 			}
 			await post({ kind: 'buy', lines: [{ productId: 'bread', quantity: 15, unitCents: 100 }] }, 1);
+			if (withStores) {
+				await post({ kind: 'upgrade' }, 1);
+				await post({ kind: 'open' }, 2);
+			}
 			await flush();
 		},
 		url,
@@ -385,6 +389,130 @@ for (const mode of ['guest', 'account'] as const) {
 	);
 }
 
+for (const mode of ['guest', 'account'] as const) {
+	test(
+		mode + ' automates the same product independently and opens the exact linked purchase',
+		async ({ page, baseURL }) => {
+			const game = await fixture(page, mode, baseURL);
+			await page.goto(game.url);
+			await expect(button(page, 'Automation')).toBeVisible();
+			await game.qualifyForUpgrade(true);
+			const initial = await game.refresh();
+			expect(initial.rules).toEqual([]);
+			await button(page, 'Automation').press('Enter');
+			const outlet = page.getByRole('combobox', { name: 'Trading outlet' });
+			const dialog = page.getByRole('dialog');
+			const field = (name: string) => dialog.getByRole('textbox', { name, exact: true });
+			const save = button(page, 'Save rule');
+			const create = button(page, 'Create rule');
+			await create.press('Enter');
+			await expect(dialog).toBeFocused();
+			await page.keyboard.press('Escape');
+			await expect(create).toBeFocused();
+			await create.press('Enter');
+			await expect(dialog).toBeFocused();
+			await page.mouse.click(1, 1);
+			await expect(dialog).toBeVisible();
+			await dialog.getByRole('combobox', { name: 'Product' }).selectOption('bread');
+			await field('Stock threshold').fill('1501');
+			await field('Order quantity').fill('5');
+			await expect(save).toBeDisabled();
+			await expect(dialog.getByText(/Enter a whole number/u)).toBeVisible();
+			await field('Stock threshold').fill('1500');
+			await field('Maximum unit price, USD').fill('0,99');
+			await fits(page);
+			await save.press('Enter');
+			await expect(button(page, 'Disable · Bread')).toBeVisible();
+
+			await outlet.selectOption('2');
+			await expect(page.getByText(/No rules for this outlet/u)).toBeVisible();
+			await create.press('Enter');
+			await expect(dialog).toBeFocused();
+			await field('Stock threshold').fill('30');
+			await field('Order quantity').fill('100');
+			await field('Order budget, USD').fill('99.99');
+			await expect(dialog.getByText(/100 × \$1\.00 = \$100\.00/u)).toBeVisible();
+			await save.press('Enter');
+			await expect(button(page, 'Disable · Bread')).toBeVisible();
+			await button(page, 'Edit rule · Bread').press('Enter');
+			await expect(field('Order budget, USD')).toHaveValue('99.99');
+			await field('Order budget, USD').fill('100.00');
+			await save.press('Enter');
+			await expect(dialog).toHaveCount(0);
+			await expect(page.getByText('Rule saved.')).toBeVisible();
+			const configured = await game.refresh();
+			expect(configured).toMatchObject({
+				day: initial.day,
+				revision: initial.revision + 3,
+				businessCents: initial.businessCents,
+				rules: [
+					{ ruleId: '1:bread', maxUnitCents: 99 },
+					{ ruleId: '2:bread', maxBudgetCents: 10000 },
+				],
+			});
+			expect(configured.outlets).toEqual(initial.outlets);
+
+			await button(page, 'Next day').press('Enter');
+			await expect(page.getByRole('heading', { name: 'Automatic purchases' })).toBeVisible();
+			await expect(page.getByText(/Bread × 5 · Unit price exceeds the limit/u)).toBeVisible();
+			await expect(page.getByText(/Bread × 100 · Purchased/u)).toBeVisible();
+			await fits(page);
+			const closed = await game.refresh();
+			expect(closed.reports.at(-1)?.automation).toMatchObject({
+				checked: 2,
+				purchased: 1,
+				skipped: 1,
+				totalCents: 10000,
+			});
+			await page.reload();
+			await button(page, 'Automation').press('Enter');
+			await expect(outlet).toHaveValue('1');
+			expect(await game.refresh()).toEqual(closed);
+			await button(page, 'Execution history').press('Enter');
+			const scope = page.getByRole('combobox', { name: 'History outlet' });
+			const result = page.getByRole('combobox', { name: 'Result' });
+			const entries = page.locator('summary');
+			await expect(entries).toHaveCount(2);
+			await result.selectOption('skipped');
+			await expect(entries).toHaveCount(1);
+			await expect(entries).toContainText('Unit price exceeds the limit');
+			await scope.selectOption('2');
+			await expect(page.getByText(/No checks match these filters/u)).toBeVisible();
+			await result.selectOption('purchased');
+			await expect(entries).toHaveCount(1);
+			await expect(entries).toContainText('Bread · Purchased');
+			await entries.press('Enter');
+			await fits(page);
+			await button(page, 'View purchase').press('Enter');
+			const purchase = entries.filter({ hasText: 'Stock purchase · Automation · Bread' });
+			await expect(purchase).toBeFocused();
+			await expect(purchase).toContainText('-$100.00');
+			await expect(page.getByText('2:bread', { exact: true })).toBeVisible();
+			await expect(page.getByRole('searchbox')).toHaveValue(/:-39$/u);
+			await fits(page);
+			await button(page, 'Automation').press('Enter');
+			await outlet.selectOption('2');
+			await button(page, 'Disable · Bread').press('Enter');
+			await expect(button(page, 'Enable · Bread')).toBeVisible();
+			await button(page, 'Next day').press('Enter');
+			await expect(page.getByRole('heading', { name: 'Automatic purchases' })).toBeVisible();
+			const second = await game.refresh();
+			expect(second.reports.at(-1)?.automation).toMatchObject({
+				checked: 1,
+				purchased: 0,
+				skipped: 1,
+			});
+			await page.goto('/ru?game=' + mode);
+			await button(page, 'Автоматизация').press('Enter');
+			await button(page, 'История срабатываний').press('Enter');
+			await expect(entries).toHaveCount(3);
+			await expect(entries.filter({ hasText: 'Цена выше лимита' })).toHaveCount(2);
+			await expect(entries.filter({ hasText: 'Закупка выполнена' })).toHaveCount(1);
+			await fits(page);
+		}
+	);
+}
+
 async function updateAccountFixture(game: Game, state: object) {
 	const { DATABASE_URL } = parseEnv(
 		readFileSync(new URL('../../../infra/.env.local', import.meta.url), 'utf8')
@@ -453,6 +581,7 @@ for (const mode of ['guest', 'account'] as const) {
 				rentFromRevision,
 				outlets: [{ rent, openedDay, ...outlet }],
 				expansionCents,
+				rules,
 				opening: previous,
 				reports,
 				...legacy

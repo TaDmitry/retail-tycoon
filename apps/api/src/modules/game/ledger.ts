@@ -1,12 +1,17 @@
+import { HttpException } from '@nestjs/common';
 import {
+	type AutomationFilter,
+	type AutomationView,
 	type Command,
 	execute,
 	hydrate,
 	isGame,
 	type JournalCommand,
+	localAutomation,
 	matches,
 	reconcile,
 	snapshot,
+	version,
 } from '@retail-tycoon/game-core';
 import { sql } from 'kysely';
 
@@ -21,7 +26,7 @@ export async function readSaved(db: Database, owner: string) {
 	const row = rows[0];
 	if (!row) return null;
 	const game = hydrate(row.state, row.reports, false) ?? hydrate(row.state, [], false);
-	if (!game) throw new Error('Invalid saved game');
+	if (!game) throw new GameRejection('inconsistent');
 	return game;
 }
 
@@ -31,6 +36,35 @@ export async function readJournal(db: Database, owner: string, gameId: string) {
 		from retail_tycoon.ledger where owner_id = ${owner} and game_id = ${gameId} order by revision
 	`.execute(db);
 	return rows;
+}
+
+// Read the snapshot and its verified history in the same repeatable-read transaction.
+export async function readHistory(trx: Database, owner: string, expected: string) {
+	const game = await readSaved(trx, owner);
+	if (!game || version(game) !== expected) throw new HttpException('Saved game changed', 412);
+	const { commands, audit } = reconcile(game, await readJournal(trx, owner, game.id));
+	return { game, commands, audit };
+}
+
+export async function readAutomation(
+	db: Database,
+	owner: string,
+	expected: string,
+	filter: AutomationFilter
+): Promise<AutomationView> {
+	try {
+		return await db
+			.transaction()
+			.setIsolationLevel('repeatable read')
+			.setAccessMode('read only')
+			.execute(async (trx) => {
+				const { game, commands, audit } = await readHistory(trx, owner, expected);
+				return localAutomation(game, commands, audit, filter);
+			});
+	} catch (cause) {
+		if (cause instanceof HttpException) throw cause;
+		throw new DatabaseUnavailableError('Cannot read automation', { cause });
+	}
 }
 
 export async function applyCommand(db: Database, owner: string, cmd: Command) {

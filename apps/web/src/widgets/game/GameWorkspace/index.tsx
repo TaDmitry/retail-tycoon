@@ -3,6 +3,7 @@
 import {
 	campaignRentDay,
 	type Command,
+	type FinanceFilter,
 	type Game,
 	type Intent,
 	matches,
@@ -19,6 +20,7 @@ import {
 import type en from '@/shared/messages/en';
 import { Button, LinkButton, Progress } from '@/shared/ui';
 
+import { Automation } from './Automation';
 import { Journal, Kiosk } from './Day';
 import { Finance } from './Finance';
 import styles from './GameWorkspace.module.scss';
@@ -41,9 +43,10 @@ export function GameWorkspace({
 	locale: string;
 }) {
 	const [section, setSection] = useState<
-		'overview' | 'inventory' | 'purchases' | 'journal' | 'finances' | 'progression'
+		'overview' | 'inventory' | 'purchases' | 'journal' | 'finances' | 'progression' | 'automation'
 	>('overview');
 	const [selectedDay, setSelectedDay] = useState<number>();
+	const [linkedPurchase, setLinkedPurchase] = useState<FinanceFilter>();
 	const [game, setGame] = useState<Game | null>();
 	const [selected, selectOutlet] = useState<{ gameId: string; outletId: number }>();
 	const outlet =
@@ -138,7 +141,7 @@ export function GameWorkspace({
 							: current
 					);
 					setSuccess(intent.kind);
-					done();
+					done?.();
 				})
 				.catch(() => {
 					setError('network');
@@ -235,10 +238,12 @@ export function GameWorkspace({
 									'journal',
 									'finances',
 									'progression',
+									'automation',
 								] as const
 							).map((item) => (
 								<Button
 									key={item}
+									className={item === 'automation' ? styles.automationTab : undefined}
 									text={labels[item]}
 									disabled={busy || (game.status !== 'active' && item === 'purchases')}
 									aria-pressed={section === item}
@@ -246,12 +251,30 @@ export function GameWorkspace({
 										controls.clear();
 										setSection(item);
 										setSelectedDay(undefined);
+										setLinkedPurchase(undefined);
 									}}
 								/>
 							))}
 						</nav>
 						{success && <strong role='status'>{labels[success]}</strong>}
-						{section === 'progression' ? (
+						{section === 'automation' ? (
+							<Automation
+								game={game}
+								outlet={outlet}
+								mode={mode}
+								locale={locale}
+								copy={labels}
+								controls={{
+									...controls,
+									feedback: lastAction === 'rule' ? controls.feedback : null,
+								}}
+								viewPurchase={(filter) => {
+									controls.clear();
+									setLinkedPurchase(filter);
+									setSection('finances');
+								}}
+							/>
+						) : section === 'progression' ? (
 							<Progression
 								game={game}
 								copy={labels}
@@ -260,6 +283,8 @@ export function GameWorkspace({
 							/>
 						) : section === 'finances' ? (
 							<Finance
+								key={linkedPurchase?.query}
+								initialFilter={linkedPurchase}
 								game={game}
 								mode={mode}
 								locale={locale}

@@ -44,6 +44,12 @@
 	justify-content: center;
 }
 
+@media (width<=22.5rem) {
+	.main .navigation > .automationTab {
+		grid-column: 1 / -1;
+	}
+}
+
 .main {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -260,6 +266,49 @@
 }
 .form [role='alert'] {
 	color: var(--color-status-error);
+}
+
+.ruleFields {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+	gap: 0.75rem;
+
+	> div {
+		grid-row: span 2;
+		grid-template-rows: subgrid;
+		min-inline-size: 0;
+	}
+}
+
+.ruleFields input {
+	font-variant-numeric: tabular-nums;
+}
+
+.ruleActions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-block-start: 1rem;
+
+	button {
+		flex: 1 1 auto;
+	}
+}
+
+.ruleActions button,
+.filters button {
+	max-inline-size: 100%;
+}
+
+.filters select:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-accent);
+	outline-offset: var(--focus-ring-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ruleFields * {
+		transition: none;
+	}
 }
 
 @media (height <=35rem) {

@@ -1,7 +1,8 @@
+import { type AutomationCheck, automationOrdinalBase } from './automation.ts';
 import { catalog } from './catalog.ts';
 import { availableBusiness, reservedRent, withdrawalLimit } from './finance.ts';
 import type { Reconciliation, VerifiedCommand } from './history.ts';
-import type { Game } from './state.ts';
+import { type Game, uuid, version } from './state.ts';
 
 export const operationNames = {
 	buy: { ru: 'Закупка товара', en: 'Stock purchase' },
@@ -54,6 +55,8 @@ export interface Operation extends Partial<Contribution> {
 	day: number;
 	outletId: number | null;
 	type: OperationType;
+	source?: 'automation';
+	ruleId?: string;
 	productId?: string;
 	quantity?: number;
 	unitCents?: number;
@@ -96,8 +99,10 @@ export interface FinanceView {
 
 export function searchTerms(query: string) {
 	const term = query.trim().toLowerCase();
+	const exactId = uuid.test(term.slice(0, 36)) && /^:-?[1-9]\d*$/u.test(term.slice(36));
 	return {
 		term,
+		exactId,
 		products: catalog
 			.filter(
 				(product) =>
@@ -167,7 +172,24 @@ export function operationRows({
 			id: report.outletId,
 		})) ?? [{ report: result.report, lines: result.lines, id: outletId ?? 1 }];
 		let offset = 0;
-		const operations: Operation[] = outlets.flatMap(({ lines, id }) => {
+		const operations: Operation[] = [];
+		for (const [index, check] of (result.automation ?? []).entries()) {
+			if (check.reason !== 'purchased') continue;
+			const { outletId, ruleId, productId, quantity, unitCents, totalCents } = check;
+			operations.push({
+				...row('buy', automationOrdinalBase + index + 1, outletId),
+				source: 'automation',
+				ruleId,
+				productId,
+				quantity,
+				unitCents,
+				inventoryQuantity: quantity,
+				inventoryCents: totalCents,
+				outflow: totalCents,
+				purchased: totalCents,
+			});
+		}
+		for (const { lines, id } of outlets) {
 			const sales = lines.flatMap(([productId, , quantity, unitCents, costOfGoods], index) => {
 				if (!quantity) return [];
 				const revenue = Number(BigInt(quantity) * BigInt(unitCents));
@@ -186,8 +208,8 @@ export function operationRows({
 				];
 			});
 			offset += lines.length;
-			return sales;
-		});
+			operations.push(...sales);
+		}
 		for (const [index, { report, id }] of outlets.entries()) {
 			const order = offset + index * 2 + 1;
 			if (report.rent) {
@@ -260,12 +282,12 @@ export function localFinance(
 			(filter.scope === 'all' ||
 				row.outletId === (filter.scope === 'business' ? null : filter.scope))
 	);
-	const { term, products, types } = searchTerms(filter.query);
+	const { term, products, types, exactId } = searchTerms(filter.query);
 	const filtered = period.filter(
 		(row) =>
 			(filter.type === 'all' || filter.type === row.type) &&
 			(!term ||
-				row.id.toLowerCase().includes(term) ||
+				(exactId ? row.id === term : row.id.toLowerCase().includes(term)) ||
 				types.includes(row.type) ||
 				(row.productId !== undefined && products.includes(row.productId)))
 	);
@@ -282,4 +304,57 @@ export function localFinance(
 		operations: filtered.slice(offset, offset + pageSize),
 		audit,
 	};
+}
+
+export interface AutomationFilter {
+	scope: 'all' | number;
+	result: 'all' | 'purchased' | 'skipped';
+	page: number;
+}
+export const defaultAutomationFilter: AutomationFilter = { scope: 'all', result: 'all', page: 1 };
+export interface AutomationEntry extends AutomationCheck {
+	id: string;
+	commandId: string;
+	day: number;
+	operationId: string | null;
+}
+export interface AutomationView {
+	version: string;
+	audit: Reconciliation;
+	count: number;
+	entries: AutomationEntry[];
+}
+
+export function localAutomation(
+	game: Game,
+	commands: VerifiedCommand[],
+	audit: Reconciliation,
+	filter: AutomationFilter
+): AutomationView {
+	const offset = (filter.page - 1) * pageSize;
+	const entries: AutomationEntry[] = [];
+	let count = 0;
+	// Newest days first; within a day keep execution order even after filtering.
+	for (const { result, commandId, day } of commands.toReversed()) {
+		if (result.kind !== 'advance' || !result.automation) continue;
+		for (const [index, check] of result.automation.entries()) {
+			const purchased = check.reason === 'purchased';
+			if (filter.scope !== 'all' && filter.scope !== check.outletId) continue;
+			if (filter.result !== 'all' && filter.result !== (purchased ? 'purchased' : 'skipped'))
+				continue;
+			if (count >= offset && entries.length < pageSize) {
+				entries.push({
+					...check,
+					id: [game.id, day, check.ruleId].join(':'),
+					day,
+					commandId,
+					operationId: purchased
+						? commandId + ':' + String(automationOrdinalBase + index + 1)
+						: null,
+				});
+			}
+			count++;
+		}
+	}
+	return { version: version(game), audit, count, entries };
 }

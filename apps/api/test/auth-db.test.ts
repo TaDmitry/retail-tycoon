@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import {
+	type AutomationFilter,
+	type AutomationView,
 	availableBusiness,
 	type Command,
 	defaultFilter,
@@ -13,6 +15,7 @@ import {
 	freeSpace,
 	type Game,
 	isGame,
+	localAutomation,
 	localFinance,
 	outletRules,
 	reconcile,
@@ -195,7 +198,15 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	};
 	await race(start);
 	const original = await readGame(sessionCookie);
-	const { reports, opening, rentFromRevision, outlets, expansionCents, ...legacyBase } = original;
+	const {
+		reports,
+		opening,
+		rentFromRevision,
+		outlets,
+		expansionCents,
+		rules: initialRules,
+		...legacyBase
+	} = original;
 	const legacy = {
 		...legacyBase,
 		operations: [],
@@ -236,6 +247,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 	// Seed the exact STAGE-04 JSONB shape with an existing balance, inventory and price.
 	const {
 		opening: freshOpening,
+		rules: freshRules,
 		rentFromRevision: nextRentFromRevision,
 		outlets: [{ rent, openedDay, ...kiosk }],
 		expansionCents: freshExpansion,
@@ -695,6 +707,7 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 			}
 			const {
 				outlets: [first],
+				rules,
 				expansionCents,
 				...state
 			} = snapshot(next);
@@ -819,6 +832,213 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		}
 	);
 
+	await context.test(
+		'continues V5 with atomic rules, linked SQL purchases and paged history across restarts',
+		async () => {
+			const { rules, ...state } = snapshot(next);
+			assert.deepEqual(rules, []);
+			const v5 = { ...state, format: 5 };
+			const previous = await ledger();
+			const pastDay = await finance({ query: winnerDay.commandId });
+			await writeSnapshot(v5);
+			assert.deepEqual(await readGame(sessionCookie), next);
+
+			const all: AutomationFilter = { scope: 'all', result: 'all', page: 1 };
+			const historyPath = (filter: AutomationFilter) =>
+				gamePath +
+				'/automation?' +
+				new URLSearchParams({
+					version: version(next),
+					scope: String(filter.scope),
+					result: filter.result,
+					page: String(filter.page),
+				}).toString();
+			const history = async (filter: AutomationFilter = all) => {
+				const response = await request(historyPath(filter), { cookie: sessionCookie });
+				assert.equal(response.status, 200);
+				return (await response.json()) as AutomationView;
+			};
+			const oldPath = historyPath(all);
+			assert.equal((await request(oldPath)).status, 401);
+			assert.equal((await request(oldPath, { cookie: otherCookie })).status, 412);
+			assert.equal((await request(oldPath + '&extra=1', { cookie: sessionCookie })).status, 400);
+			assert.equal((await history()).count, 0);
+
+			const rule = (outletId: number, productId: string) =>
+				({
+					...intent(next),
+					outletId,
+					kind: 'rule',
+					productId,
+					threshold: 1500,
+					quantity: 1,
+					enabled: true,
+					maxUnitCents: outletId === 1 && productId === 'bun' ? 49 : null,
+					maxBudgetCents: null,
+				}) satisfies Command;
+			const first = rule(1, 'bread');
+			assert.equal((await request(gamePath, { body: first })).status, 401);
+			assert.equal((await request(gamePath, { body: first, cookie: otherCookie })).status, 412);
+			assert.equal((await post({ ...first, enabled: 'yes' })).status, 400);
+			assert.equal((await post({ ...first, quantity: 0 })).status, 422);
+			await rollback(first);
+			assert.deepEqual(await storedState(), v5);
+			assert.deepEqual(await ledger(), previous);
+
+			// Either lock winner is valid, but it must be the sole committed command.
+			const racePair = async (a: Command, b: Command) => {
+				const responses = await Promise.all([post(a), post(b)]);
+				assert.deepEqual(responses.map((r) => r.status).sort(), [201, 412]);
+				const winner = responses[0].status === 201 ? a : b;
+				const result = execute(next, winner);
+				assert('game' in result);
+				next = await readGame(sessionCookie);
+				assert.deepEqual(next, result.game);
+				assert.deepEqual((await ledger()).at(-1)?.intent, winner);
+				assert.deepEqual(await (await post(winner)).json(), { game: next });
+				return winner;
+			};
+			const winner = await racePair(first, { ...first, commandId: randomUUID(), quantity: 2 });
+			assert.equal(next.rules.length, 1);
+			assert.equal(
+				(await post({ ...first, commandId: winner.commandId, quantity: 3 })).status,
+				422
+			);
+			assert.equal((await request(oldPath, { cookie: sessionCookie })).status, 412);
+			// Configure in reverse outlet order; a skipped bun leaves an ordinal gap before the next buy.
+			for (const outletId of [2, 1]) {
+				for (const { id } of outletRules.store.products) await accept(rule(outletId, id));
+			}
+			assert.equal(next.rules.length, 40);
+			assert.deepEqual(
+				{ ...snapshot(next), rules: [], revision: state.revision },
+				{ ...state, rules: [] }
+			);
+			assert.equal((await finance({ query: winner.commandId })).count, 0);
+			assert.deepEqual(
+				(await finance({ query: winnerDay.commandId })).operations,
+				pastDay.operations
+			);
+			const before = await ledger();
+			assert.deepEqual(before.slice(0, previous.length), previous);
+			assert.equal(before.length, previous.length + 41);
+
+			const close = () =>
+				({ ...intent(next), outletId: null, kind: 'advance', day: next.day }) satisfies Command;
+			const day = close();
+			const cash = next.businessCents;
+			await rollback(day);
+			const duplicates = await Promise.all([post(day), post(day)]);
+			assert.deepEqual(
+				duplicates.map((response) => response.status),
+				[201, 201]
+			);
+			next = await readGame(sessionCookie);
+			const report = next.reports.at(-1);
+			assert(report?.automation);
+			assert.equal(report.automation.checked, 40);
+			assert.equal(report.automation.purchased, 39);
+			assert.equal(report.automation.skipped, 1);
+			const expected =
+				outletRules.store.products.reduce((total, p) => total + 2 * p.costCents, 0) - 50;
+			assert.equal(report.automation.totalCents, expected);
+			assert.equal(
+				next.businessCents,
+				cash + report.revenueCents - (report.operatingCents ?? 0) - expected
+			);
+			assert.equal(next.revision, day.revision + 1);
+			const records = await ledger();
+			assert.equal(records.length, before.length + 1);
+			assert.deepEqual(records.at(-1)?.intent, day);
+
+			const replay = reconcile(
+				next,
+				records.map((row) => ({ ...row, commandId: row.command_id, outletId: row.outlet_id }))
+			);
+			assert.equal(replay.audit.status, 'limited');
+			for (const filter of [
+				all,
+				{ ...all, page: 2 },
+				{ ...all, scope: 2, result: 'purchased' },
+				{ ...all, scope: 1, result: 'skipped' },
+			] satisfies AutomationFilter[]) {
+				assert.deepEqual(
+					await history(filter),
+					localAutomation(next, replay.commands, replay.audit, filter)
+				);
+			}
+			const skipped = await history({ ...all, result: 'skipped' });
+			assert.equal(skipped.count, 1);
+			assert.equal(skipped.entries[0]?.reason, 'price');
+			assert.equal(skipped.entries[0].operationId, null);
+			const purchases = {
+				...defaultFilter,
+				type: 'buy',
+				query: day.commandId,
+				order: 'oldest',
+			} satisfies FinanceFilter;
+			for (const filter of [
+				purchases,
+				{ ...purchases, page: 2 },
+				{ ...purchases, scope: 1 },
+				{ ...purchases, scope: 2, query: 'Хлеб', from: day.day },
+				{ ...defaultFilter, query: day.commandId, order: 'oldest' },
+			] satisfies FinanceFilter[]) {
+				assert.deepEqual(
+					await finance(filter),
+					localFinance(next, replay.commands, replay.audit, filter)
+				);
+			}
+			const second = await finance({ ...purchases, page: 2 });
+			assert.equal(second.operations.length, 14);
+			assert.equal(second.filtered?.purchased, String(expected));
+			assert.equal(second.filtered.net, '0');
+			for (const order of [-40, -4]) {
+				const id = day.commandId + ':' + String(order);
+				const linked = await finance({ query: id });
+				assert.equal(linked.count, 1);
+				assert.equal(linked.operations[0]?.id, id);
+				assert.equal(linked.operations[0].source, 'automation');
+			}
+			assert.equal((await finance({ query: day.commandId + ':-39' })).count, 0);
+
+			const disable = { ...rule(1, 'bread'), enabled: false };
+			const competingDay = close();
+			const chosen = await racePair(disable, competingDay);
+			await accept({
+				...(chosen.kind === 'advance' ? disable : competingDay),
+				revision: next.revision,
+				commandId: randomUUID(),
+			});
+			assert.deepEqual(next.reports.at(-2), report);
+			const currentHistory = await history();
+			const currentRecords = await ledger();
+			await restart();
+			assert.deepEqual(await readGame(sessionCookie), next);
+			assert.deepEqual(await ledger(), currentRecords);
+			assert.deepEqual(await history(), currentHistory);
+			assert.deepEqual((await finance({ ...purchases, page: 2 })).operations, second.operations);
+			assert.deepEqual(await (await post(day)).json(), { game: next });
+
+			await sql`update retail_tycoon.ledger set result=jsonb_set(result,'{automation,0,quantity}','2'::jsonb)
+				where owner_id=${initialOwner.id} and command_id=${day.commandId}`.execute(migration);
+			try {
+				assert.equal((await history()).audit.status, 'mismatch');
+				assert.equal((await finance()).total, null);
+				for (const cmd of [close(), rule(2, 'bread')]) {
+					const rejected = await post(cmd);
+					assert.equal(rejected.status, 422);
+					assert.equal(((await rejected.json()) as { code: string }).code, 'inconsistent');
+				}
+				assert.deepEqual(await storedState(), snapshot(next));
+			} finally {
+				await sql`update retail_tycoon.ledger set result=${JSON.stringify(records.at(-1)?.result)}::jsonb
+				where owner_id=${initialOwner.id} and command_id=${day.commandId}`.execute(migration);
+			}
+			assert.deepEqual(await ledger(), currentRecords);
+		}
+	);
+
 	await writeIntent(paid.commandId, { ...paid, lines: {} });
 	assert.equal((await finance()).audit.status, 'mismatch');
 	assert.equal((await post({ kind: 'replace', saveVersion: version(independent) })).status, 412);
@@ -830,9 +1050,11 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		'settles simultaneous store rents in one atomic, replayable HTTP command',
 		async () => {
 			const fresh = await readGame(sessionCookie);
+			assert.deepEqual(fresh.rules, []);
 			const {
 				outlets: [{ rent, openedDay, ...outlet }],
 				opening,
+				rules,
 				expansionCents,
 				rentFromRevision,
 				...state
@@ -1027,6 +1249,50 @@ await test('auth enforces credential, session and ownership boundaries on Postgr
 		assert.equal(recorded.length, journal.length + 1);
 		assert.deepEqual(recorded.at(-1)?.intent, accepted);
 	});
+
+	await context.test(
+		'rolls back purchases, sales and rent together, then accepts the same day once',
+		async () => {
+			assert.equal((await post({ kind: 'replace', saveVersion: version(next) })).status, 201);
+			const fresh = await readGame(sessionCookie);
+			await writeSnapshot({ ...snapshot(fresh), seed: legacyV2.seed });
+			next = await readGame(sessionCookie);
+			while (next.day < 30)
+				await accept({ ...intent(next), outletId: null, kind: 'advance', day: next.day });
+			await accept({
+				...intent(next),
+				kind: 'rule',
+				productId: 'bread',
+				enabled: true,
+				threshold: 30,
+				quantity: 100,
+				maxUnitCents: 100,
+				maxBudgetCents: 10_000,
+			});
+			const day = { ...intent(next), outletId: null, kind: 'advance', day: 30 } satisfies Command;
+			const before = next;
+			await rollback(day);
+			await accept(day);
+			assert.equal(next.revision, before.revision + 1);
+			const report = next.reports.at(-1);
+			assert(report && report.sold > 0);
+			assert.equal(report.rent?.status, 'paid');
+			assert.equal(report.automation?.totalCents, 10_000);
+			assert.equal(
+				next.businessCents,
+				before.businessCents - 10_000 + report.revenueCents - 30_000
+			);
+			assert.equal(report.netCents, report.grossCents - 30_000);
+			assert.deepEqual(await (await post(day)).json(), { game: next });
+			const period = await finance({ from: 30, to: 30, order: 'oldest' });
+			assert.deepEqual(
+				period.operations.map((row) => row.type),
+				['buy', 'sale', 'rent', 'advance']
+			);
+			assert.equal(period.filtered?.net, String(report.netCents));
+			assert.equal(period.filtered.outflow, '40000');
+		}
+	);
 
 	const wrongPassword = await request('login', { body: { email, password: 'wrong' } });
 	const missingUser = await request('login', {

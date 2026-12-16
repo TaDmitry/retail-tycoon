@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { expect, type Page, test } from '@playwright/test';
-import { decodeGuest, isGame } from '@retail-tycoon/game-core';
+import { decodeGuest, FORMAT, isGame } from '@retail-tycoon/game-core';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const stored = (page: Page) => page.evaluate(() => sessionStorage.getItem('retail.guest'));
@@ -94,9 +94,9 @@ test('retains invalid and incompatible saves until confirmed and handles blocked
 	await button(page, 'Play').click();
 	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('damaged');
 	expect(await stored(page)).toBe('{');
-	await page.evaluate(() => {
-		sessionStorage.setItem('retail.guest', '{"format":6}');
-	});
+	await page.evaluate((format) => {
+		sessionStorage.setItem('retail.guest', JSON.stringify({ format }));
+	}, FORMAT + 1);
 	await button(page, 'Try again').click();
 	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Unsupported');
 	await button(page, 'Start a new game').click();

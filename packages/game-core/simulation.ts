@@ -1,3 +1,11 @@
+import {
+	type AutomationCheck,
+	type AutomationSummary,
+	networkSummary,
+	outletSummary,
+	replenish,
+	validSummary,
+} from './automation.ts';
 import { kioskCatalog } from './catalog.ts';
 import { profit, type RentPayment, safe } from './finance.ts';
 import { isNatural, issueStock, KIOSK_CAPACITY, outletRules } from './inventory.ts';
@@ -5,6 +13,7 @@ import type { Game, TradingOutlet } from './state.ts';
 import { matches, record } from './validation.ts';
 
 export interface Report {
+	automation?: AutomationSummary;
 	outlets?: OutletReport[];
 	day: number;
 	visitors: number;
@@ -33,6 +42,8 @@ export interface Observation {
 	demand: number[];
 }
 export interface DayEffect {
+	quotes?: number[];
+	automation?: AutomationCheck[];
 	kind: 'advance';
 	report: Report;
 	outlets?: OutletDay[];
@@ -140,7 +151,12 @@ function sell(day: number, outlet: TradingOutlet, observation: Observation) {
 
 type Observations = ReadonlyMap<number, Observation>;
 
-export function settle(game: Game, observations?: Observation | Observations) {
+export function settle(
+	initial: Game,
+	observations?: Observation | Observations,
+	quotes?: readonly number[]
+) {
+	const { game, checks } = replenish(initial, quotes);
 	const modern = game.stage !== 'kiosk';
 	const sales = [...game.outlets]
 		.sort((a, b) => a.id - b.id)
@@ -157,6 +173,11 @@ export function settle(game: Game, observations?: Observation | Observations) {
 	const outlets: OutletDay[] = [];
 	for (const sale of sales) {
 		const { outlet, report } = sale;
+		const automation = outletSummary(checks, outlet.id);
+		if (automation) {
+			report.automation = automation;
+			report.cashCents -= automation.totalCents;
+		}
 		const rent = outlet.rent;
 		if (game.revision >= game.rentFromRevision && game.day === rent.nextDay) {
 			const unpaid = cash < rent.amountCents;
@@ -203,6 +224,9 @@ export function settle(game: Game, observations?: Observation | Observations) {
 		: first.report;
 	const effect: DayEffect = {
 		kind: 'advance',
+		...(checks.length
+			? { quotes: checks.map((check) => check.unitCents), automation: checks }
+			: {}),
 		report,
 		lines: modern ? [] : first.lines,
 		...(modern ? { outlets } : {}),
@@ -236,9 +260,11 @@ function aggregateReport(day: number, outlets: OutletReport[]): Report {
 			| 'operatingCents'
 			| 'netCents'
 	) => safe(outlets.reduce((total, report) => total + BigInt(report[key] ?? 0), 0n));
+	const automation = networkSummary(outlets);
 	return {
 		day,
 		outlets,
+		...(automation ? { automation } : {}),
 		visitors: sum('visitors'),
 		buyers: sum('buyers'),
 		purchases: sum('purchases'),
@@ -267,7 +293,14 @@ function validOutletReport(
 		value.outletType !== 'store' ||
 		!Array.isArray(value.endingStock) ||
 		value.day !== day ||
-		Object.keys(value).length !== (value.rent ? 18 : 17)
+		(Object.hasOwn(value, 'automation') &&
+			!validSummary(
+				value.automation,
+				id,
+				outletRules.store.products,
+				outletRules.store.capacity
+			)) ||
+		Object.keys(value).length !== (value.rent ? 18 : 17) + (value.automation ? 1 : 0)
 	)
 		return false;
 	const r = value as unknown as OutletReport;
@@ -309,7 +342,7 @@ function validOutletReport(
 		r.grossCents === r.revenueCents - r.costCents &&
 		r.operatingCents === operating &&
 		r.netCents === r.grossCents - operating &&
-		r.cashCents === r.revenueCents - operating &&
+		r.cashCents === r.revenueCents - operating - (r.automation?.totalCents ?? 0) &&
 		(rent === undefined ||
 			(record(rent) &&
 				Object.keys(rent).length === 3 &&
@@ -362,7 +395,12 @@ function checkReports(reports: unknown, from = 0): reports is Report[] {
 			continue;
 		}
 		const rent = r.rent;
-		if (rent ? Object.keys(item).length !== 15 : Object.keys(item).length !== 12) return false;
+		if (
+			Object.hasOwn(r, 'automation') &&
+			!validSummary(r.automation, 1, kioskCatalog, KIOSK_CAPACITY)
+		)
+			return false;
+		if (Object.keys(item).length !== (rent ? 15 : 12) + (r.automation ? 1 : 0)) return false;
 		if (importedRentInvalid(r, index === reports.length - 1)) return false;
 		if (
 			r.day !== index + 1 ||
@@ -383,7 +421,7 @@ function checkReports(reports: unknown, from = 0): reports is Report[] {
 			r.endingUnits + r.sold > KIOSK_CAPACITY ||
 			!isNatural(r.revenueCents) ||
 			r.revenueCents < r.sold ||
-			r.cashCents !== r.revenueCents - (r.operatingCents ?? 0) ||
+			r.cashCents !== r.revenueCents - (r.operatingCents ?? 0) - (r.automation?.totalCents ?? 0) ||
 			!isNatural(r.costCents) ||
 			r.grossCents !== r.revenueCents - r.costCents ||
 			(!r.sold && (r.revenueCents || r.costCents))

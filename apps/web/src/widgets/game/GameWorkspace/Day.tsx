@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import type en from '@/shared/messages/en';
 
+import { Figures } from './FinanceHistory';
 import styles from './GameWorkspace.module.scss';
 import scene from './Kiosk.module.scss';
 import { moneyFormatter } from './money';
@@ -100,6 +101,8 @@ export function Journal({
 	if (!summary) return <p>{copy.noDays}</p>;
 	const outletReport = summary.outlets?.find((item) => item.outletId === scope);
 	const report: Report = outletReport ?? summary;
+	const automation = report.automation;
+	const text = copy.restock;
 	const money = moneyFormatter(locale);
 	return (
 		<section
@@ -200,6 +203,28 @@ export function Journal({
 					</div>
 				)}
 			</dl>
+			{automation && (
+				<>
+					<h3>{text.summary}</h3>
+					<Figures
+						items={[
+							[text.checked, automation.checked],
+							[text.purchased, automation.purchased],
+							[text.skipped, automation.skipped],
+							[text.total, money(automation.totalCents)],
+						]}
+					/>
+					<ul>
+						{automation.items.map(([outletId, productId, quantity, reason]) => (
+							<li key={String(outletId) + ':' + productId}>
+								{copy.outlet} {outletId} ·{' '}
+								{catalog.find((item) => item.id === productId)?.name[locale === 'ru' ? 'ru' : 'en']}{' '}
+								× {quantity} · {text.reasons[reason]}
+							</li>
+						))}
+					</ul>
+				</>
+			)}
 			{!outletReport && summary.outlets?.some((item) => item.rent?.status === 'unpaid') && (
 				<p role='status'>{copy.bankrupt}</p>
 			)}

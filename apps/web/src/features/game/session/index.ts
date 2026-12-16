@@ -1,4 +1,6 @@
 import {
+	type AutomationFilter,
+	type AutomationView,
 	type Command,
 	createGame,
 	encodeGuest,
@@ -12,6 +14,7 @@ import {
 	inspectGuest,
 	isCommand,
 	isGame,
+	localAutomation,
 	localFinance,
 	matches,
 	pack,
@@ -41,6 +44,7 @@ export function readGuest(): GuestSlot {
 			game !== null &&
 			'format' in game &&
 			game.format !== FORMAT &&
+			game.format !== 5 &&
 			game.format !== 4 &&
 			game.format !== 3 &&
 			game.format !== 2 &&
@@ -157,28 +161,53 @@ export async function playAccount(cmd: Command): Promise<ChangeResult> {
 	return { error: 'network' };
 }
 
-export async function readFinance(
+async function readView<View extends { version: string }>(
+	path: 'finance' | 'automation',
+	mode: 'guest' | 'account',
+	game: Game,
+	filter: FinanceFilter | AutomationFilter,
+	signal: AbortSignal,
+	project: (saved: NonNullable<ReturnType<typeof inspectGuest>>) => View
+): Promise<View> {
+	const expected = version(game);
+	if (mode === 'guest') {
+		const raw = sessionStorage.getItem(key);
+		const saved = raw ? inspectGuest(JSON.parse(raw)) : null;
+		if (!saved) throw new Error('View unavailable');
+		if (version(saved.game) !== expected) throw new Error('changed');
+		return project(saved);
+	}
+	const params = new URLSearchParams();
+	params.set('version', expected);
+	for (const [key, value] of Object.entries(filter)) params.set(key, String(value));
+	const response = await fetch('/api/v1/game/' + path + '?' + params.toString(), {
+		signal,
+		cache: 'no-store',
+	});
+	if (!response.ok) throw new Error(response.status === 412 ? 'changed' : 'View unavailable');
+	const data = (await response.json()) as View;
+	if (data.version !== expected) throw new Error('changed');
+	return data;
+}
+
+export function readFinance(
 	mode: 'guest' | 'account',
 	game: Game,
 	filter: FinanceFilter,
 	signal: AbortSignal
 ): Promise<FinanceView> {
-	const expected = version(game);
-	if (mode === 'guest') {
-		const raw = sessionStorage.getItem(key);
-		const saved = raw ? inspectGuest(JSON.parse(raw)) : null;
-		if (!saved || version(saved.game) !== expected) throw new Error('Finance unavailable');
-		return localFinance(saved.game, saved.commands, saved.audit, filter);
-	}
-	const params = new URLSearchParams();
-	params.set('version', expected);
-	for (const [key, value] of Object.entries(filter)) params.set(key, String(value));
-	const response = await fetch('/api/v1/game/finance?' + params.toString(), {
-		signal,
-		cache: 'no-store',
-	});
-	if (!response.ok) throw new Error(response.status === 412 ? 'changed' : 'Finance unavailable');
-	const data = (await response.json()) as FinanceView;
-	if (data.version !== expected) throw new Error('changed');
-	return data;
+	return readView('finance', mode, game, filter, signal, (saved) =>
+		localFinance(saved.game, saved.commands, saved.audit, filter)
+	);
+}
+
+export function readAutomation(
+	mode: 'guest' | 'account',
+	game: Game,
+	filter: AutomationFilter,
+	signal: AbortSignal
+): Promise<AutomationView> {
+	return readView('automation', mode, game, filter, signal, (saved) =>
+		localAutomation(saved.game, saved.commands, saved.audit, filter)
+	);
 }
